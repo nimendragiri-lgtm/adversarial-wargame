@@ -10,6 +10,7 @@ DB_PATH = os.environ.get("CACHE_DB_PATH") or str(Path(__file__).resolve().parent
 
 def _get_connection() -> sqlite3.Connection:
     conn = sqlite3.connect(DB_PATH, timeout=30.0)
+    conn.execute("PRAGMA journal_mode=WAL;")
     conn.execute(
         """
         CREATE TABLE IF NOT EXISTS cache (
@@ -54,6 +55,9 @@ def get_cached_response(endpoint: str, params: dict) -> dict | list | None:
 def save_cached_response(endpoint: str, params: dict, response: dict | list) -> None:
     """Save a response in cache indexed by hash of (endpoint, clean_params)."""
     if response is None:
+        return
+    # Avoid caching empty [] job lists so transient empty responses never get stuck
+    if any(j in endpoint for j in ["/jobs", "/google_jobs"]) and isinstance(response, list) and len(response) == 0:
         return
     cache_key = compute_hash(endpoint, params)
     clean_params = {k: v for k, v in (params or {}).items() if k != "api_key"}

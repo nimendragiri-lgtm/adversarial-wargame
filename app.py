@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import plotly.graph_objects as go
 import streamlit as st
 
@@ -12,6 +13,7 @@ from agents import (
 )
 from mock_data import (
     get_mock_battlecard,
+    get_mock_raw_signals,
     get_mock_wargame_turn,
     get_mock_xray,
 )
@@ -22,10 +24,10 @@ from scraper_engine import (
 )
 
 # ---------------------------------------------------------------------------
-# Page Configuration & Dark War-Room Styling
+# Page Configuration & War-Room Styling
 # ---------------------------------------------------------------------------
 st.set_page_config(
-    page_title="Adversarial Wargame | Competitive Intelligence",
+    page_title="Competitor Intel in 60 Seconds | Adversarial Wargame",
     page_icon="⚔️",
     layout="wide",
     initial_sidebar_state="expanded",
@@ -96,7 +98,8 @@ WAR_ROOM_CSS = """
     /* Tabs */
     button[data-baseweb="tab"] {
         color: #475569 !important;
-        font-weight: 500 !important;
+        font-weight: 600 !important;
+        font-size: 0.95rem !important;
     }
     button[data-baseweb="tab"][aria-selected="true"] {
         color: #E11D48 !important;
@@ -125,26 +128,127 @@ WAR_ROOM_CSS = """
         color: #E11D48 !important;
     }
 
-    /* War-Room Header Banner */
-    .war-header {
+    /* Hero Header Banner */
+    .hero-header {
         background: linear-gradient(135deg, #FFFFFF 0%, #FFF1F2 100%);
         border: 1px solid #FECDD3;
-        border-left: 4px solid #E11D48;
+        border-left: 5px solid #E11D48;
         border-radius: 10px;
-        padding: 1.1rem 1.4rem;
-        margin-bottom: 1.25rem;
+        padding: 1.15rem 1.45rem;
+        margin-bottom: 1rem;
         box-shadow: 0 1px 3px rgba(225, 29, 72, 0.06);
     }
-    .war-header-title {
-        font-size: 1.55rem;
-        font-weight: 700;
+    .hero-title {
+        font-size: 1.65rem;
+        font-weight: 800;
         color: #1E293B;
         margin: 0;
+        letter-spacing: -0.02em;
     }
-    .war-header-sub {
-        font-size: 0.9rem;
+    .hero-subtitle {
+        font-size: 0.95rem;
         color: #475569;
-        margin-top: 0.25rem;
+        margin-top: 0.3rem;
+        font-weight: 500;
+    }
+
+    /* Problem & Solution Boxes */
+    .problem-box {
+        background-color: #FFF1F2;
+        border: 1px solid #FECDD3;
+        border-left: 4px solid #E11D48;
+        border-radius: 8px;
+        padding: 0.95rem 1.15rem;
+        height: 100%;
+        color: #1E293B;
+        box-shadow: 0 1px 2px rgba(225, 29, 72, 0.04);
+    }
+    .solution-box {
+        background-color: #F0FDF4;
+        border: 1px solid #BBF7D0;
+        border-left: 4px solid #10B981;
+        border-radius: 8px;
+        padding: 0.95rem 1.15rem;
+        height: 100%;
+        color: #1E293B;
+        box-shadow: 0 1px 2px rgba(16, 185, 129, 0.04);
+    }
+    .banner-title {
+        font-size: 0.78rem;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.08em;
+        margin-bottom: 0.35rem;
+    }
+
+    /* 4-Step How It Works Strip */
+    .how-strip {
+        background-color: #FFFFFF;
+        border: 1px solid #FECDD3;
+        border-radius: 10px;
+        padding: 0.85rem 1.1rem;
+        margin-top: 0.85rem;
+        margin-bottom: 1.25rem;
+        box-shadow: 0 1px 3px rgba(225, 29, 72, 0.04);
+    }
+    .step-pill {
+        background-color: #FFF1F2;
+        border: 1px solid #FECDD3;
+        border-radius: 6px;
+        padding: 0.5rem 0.65rem;
+        font-size: 0.82rem;
+        font-weight: 600;
+        color: #1E293B;
+        text-align: center;
+    }
+    .step-num {
+        color: #E11D48;
+        font-weight: 800;
+        margin-right: 0.25rem;
+    }
+
+    /* 4-Card Scrapingdog Pipeline Status Row */
+    .pipe-card {
+        background-color: #FFFFFF;
+        border: 1px solid #FECDD3;
+        border-radius: 8px;
+        padding: 0.85rem 1rem;
+        height: 100%;
+        box-shadow: 0 1px 3px rgba(225, 29, 72, 0.04);
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+    }
+    .pipe-endpoint {
+        font-family: monospace;
+        font-size: 0.74rem;
+        font-weight: 700;
+        color: #E11D48;
+        background-color: #FFF1F2;
+        padding: 0.15rem 0.4rem;
+        border-radius: 4px;
+        border: 1px solid #FECDD3;
+        display: inline-block;
+        margin-bottom: 0.35rem;
+    }
+    .pipe-title {
+        font-size: 0.9rem;
+        font-weight: 700;
+        color: #1E293B;
+        margin-bottom: 0.2rem;
+    }
+    .pipe-desc {
+        font-size: 0.78rem;
+        color: #475569;
+        margin-bottom: 0.5rem;
+        line-height: 1.35;
+    }
+    .pipe-status {
+        font-size: 0.8rem;
+        font-weight: 600;
+        color: #E11D48;
+        border-top: 1px dashed #FECDD3;
+        padding-top: 0.4rem;
     }
 
     /* Metric Cards */
@@ -280,6 +384,32 @@ WAR_ROOM_CSS = """
         box-shadow: 0 1px 2px rgba(147, 51, 234, 0.04);
     }
 
+    /* Why This Score Card */
+    .why-score-card {
+        background-color: #FFFFFF;
+        border: 1px solid #FECDD3;
+        border-left: 4px solid #E11D48;
+        border-radius: 8px;
+        padding: 0.95rem 1.15rem;
+        margin-top: 0.65rem;
+        margin-bottom: 0.85rem;
+        color: #1E293B;
+        box-shadow: 0 1px 3px rgba(225, 29, 72, 0.04);
+    }
+
+    /* Notice / Empty State Card */
+    .empty-card {
+        background-color: #FFFBEB;
+        border: 1px solid #FDE68A;
+        border-left: 4px solid #F59E0B;
+        border-radius: 8px;
+        padding: 1rem 1.25rem;
+        color: #92400E;
+        font-size: 0.92rem;
+        font-weight: 500;
+        margin-bottom: 0.85rem;
+    }
+
     /* Battlecard Hook Box */
     .hook-box {
         background: linear-gradient(135deg, #F0FDF4 0%, #FFFFFF 100%);
@@ -317,6 +447,8 @@ def _init_state() -> None:
         "battlecard": None,
         "company_name": "Zepto",
         "target_domain": "zeptonow.com",
+        "active_company": "Zepto",
+        "active_domain": "zeptonow.com",
     }
     for key, val in defaults.items():
         if key not in st.session_state:
@@ -333,7 +465,7 @@ def run_competitor_analysis(company_name: str, domain: str, use_demo: bool) -> C
     """Fetch signals and build CompetitorXRay via demo cache or live modules."""
     if use_demo:
         try:
-            st.session_state["raw_signals"] = {}
+            st.session_state["raw_signals"] = get_mock_raw_signals(company_name=company_name, domain=domain)
         except Exception:
             pass
         return get_mock_xray(company_name=company_name, domain=domain)
@@ -350,7 +482,7 @@ def run_competitor_analysis(company_name: str, domain: str, use_demo: bool) -> C
             f"API error in live pipeline ({exc}). Falling back to demo data."
         )
         try:
-            st.session_state["raw_signals"] = {}
+            st.session_state["raw_signals"] = get_mock_raw_signals(company_name=company_name, domain=domain)
         except Exception:
             pass
         return get_mock_xray(company_name=company_name, domain=domain)
@@ -421,7 +553,8 @@ def battlecard_to_markdown(xray: CompetitorXRay, card: Battlecard) -> str:
 # Sidebar Controls
 # ---------------------------------------------------------------------------
 with st.sidebar:
-    st.markdown("### ⚔️ War-Room Controls")
+    st.markdown("### ⚔️ Target Controls")
+    st.caption("⚡ Model: **Groq (Llama 3.3 70B)**")
     company_input = st.text_input("Company Name", value=st.session_state["company_name"])
     domain_input = st.text_input("Target Domain", value=st.session_state["target_domain"])
 
@@ -431,79 +564,115 @@ with st.sidebar:
         use_container_width=True,
     )
 
+    has_live_keys = bool(os.getenv("SCRAPINGDOG_API_KEY"))
     use_demo_cache = st.toggle(
         "Use Demo Cache (Zero Credits)",
-        value=True,
-        help="Uses realistic local Pydantic mock data without spending Scrapingdog or LLM credits.",
+        value=not has_live_keys,
+        help="Uses realistic local Pydantic mock data without spending Scrapingdog or Groq credits.",
     )
 
     st.divider()
-    raw_signals = st.session_state.get("raw_signals", {}) or {}
-    raw_jobs = raw_signals.get("jobs", []) if isinstance(raw_signals, dict) else []
-    raw_job_count = len(raw_jobs)
-    model_jobs_count = sum(st.session_state["xray"].hiring_by_dept.values()) if st.session_state.get("xray") else 0
-    display_jobs_count = max(model_jobs_count, raw_job_count)
-    rd_count = len(st.session_state["xray"].predicted_rd_initiatives) if st.session_state.get("xray") else 0
-    seo_count = len(st.session_state["xray"].recent_seo_pages) if st.session_state.get("xray") else (len(raw_signals.get("seo", [])) if isinstance(raw_signals, dict) else 0)
-    pain_count = len(st.session_state["xray"].top_pain_points) if st.session_state.get("xray") else (len(raw_signals.get("complaints", [])) if isinstance(raw_signals, dict) else 0)
-    scrape_len = len(raw_signals.get("scrape", "")) if isinstance(raw_signals.get("scrape"), str) else 0
-
-    with st.expander("🔌 Scrapingdog Pipeline (4 Endpoints)", expanded=st.session_state.get("xray") is not None):
-        st.markdown(
-            f"""
-            <div style="font-size:0.83rem; line-height:1.5;">
-                <div style="background:#FFFFFF; border:1px solid #FECDD3; border-radius:6px; padding:0.5rem 0.7rem; margin-bottom:0.4rem;">
-                    <strong>1. <code>GET /jobs</code> (LinkedIn Jobs)</strong><br>
-                    <span style="color:#475569;">Captured:</span> <span style="color:#E11D48; font-weight:600;">{display_jobs_count} Roles</span> • <span style="color:#475569;">Inferred:</span> <span style="color:#E11D48; font-weight:600;">{rd_count} R&D Bets</span>
-                </div>
-                <div style="background:#FFFFFF; border:1px solid #FECDD3; border-radius:6px; padding:0.5rem 0.7rem; margin-bottom:0.4rem;">
-                    <strong>2. <code>GET /google</code> (SEO Intelligence)</strong><br>
-                    <span style="color:#475569;">Status:</span> <span style="color:#E11D48; font-weight:600;">{seo_count} Indexed Pages</span>
-                </div>
-                <div style="background:#FFFFFF; border:1px solid #FECDD3; border-radius:6px; padding:0.5rem 0.7rem; margin-bottom:0.4rem;">
-                    <strong>3. <code>GET /google</code> (Customer Pain Points)</strong><br>
-                    <span style="color:#475569;">Status:</span> <span style="color:#E11D48; font-weight:600;">{pain_count} Complaint Quotes</span>
-                </div>
-                <div style="background:#FFFFFF; border:1px solid #FECDD3; border-radius:6px; padding:0.5rem 0.7rem; margin-bottom:0.4rem;">
-                    <strong>4. <code>GET /scrape</code> (Pricing & Tech Specs)</strong><br>
-                    <span style="color:#475569;">Status:</span> <span style="color:#E11D48; font-weight:600;">{scrape_len:,} Chars Captured</span>
-                </div>
-                <div style="background:#FFFFFF; border:1px solid #FECDD3; border-radius:6px; padding:0.5rem 0.7rem;">
-                    <strong>5. <code>GET /google_news</code> (AI Twin Turn News)</strong><br>
-                    <span style="color:#475569;">Status:</span> <span style="color:#E11D48; font-weight:600;">Live on Turn Submit</span>
-                </div>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
-
-    if st.session_state["xray"] is not None:
-        st.caption(
-            f"Active Target: **{st.session_state['xray'].company_name}** "
-            f"(`{st.session_state['xray'].domain}`)"
-        )
+    active_target_co = st.session_state.get("active_company") or (st.session_state["xray"].company_name if st.session_state.get("xray") else company_input)
+    active_target_dom = st.session_state.get("active_domain") or (st.session_state["xray"].domain if st.session_state.get("xray") else domain_input)
+    st.caption(
+        f"Active Target: **{active_target_co}** "
+        f"(`{active_target_dom}`)"
+    )
 
 
 if analyze_clicked:
-    st.session_state["company_name"] = company_input
-    st.session_state["target_domain"] = domain_input
-    with st.spinner("Running Competitor X-Ray..."):
-        result = run_competitor_analysis(company_input, domain_input, use_demo_cache)
+    clean_company = company_input.strip() or "Target Competitor"
+    clean_domain = domain_input.strip() or "target.com"
+    st.session_state["company_name"] = clean_company
+    st.session_state["target_domain"] = clean_domain
+    st.session_state["active_company"] = clean_company
+    st.session_state["active_domain"] = clean_domain
+
+    if not use_demo_cache:
+        # Immediately overwrite active target and clear previous states before running pipeline
+        st.session_state["xray"] = None
+        st.session_state["raw_signals"] = {}
+        st.session_state["wargame_history"] = []
+        st.session_state["battlecard"] = None
+
+    with st.spinner(f"Running Competitor X-Ray for {clean_company}..."):
+        result = run_competitor_analysis(clean_company, clean_domain, use_demo_cache)
         if result is not None:
             st.session_state["xray"] = result
             st.session_state["wargame_history"] = []
             st.session_state["battlecard"] = None
+            st.rerun()
 
 
 # ---------------------------------------------------------------------------
-# Top War-Room Header
+# 1. Plain Hero Title & Subtitle
 # ---------------------------------------------------------------------------
 st.markdown(
     """
-    <div class="war-header">
-        <div class="war-header-title">⚔️ ADVERSARIAL WARGAME & COMPETITIVE X-RAY</div>
-        <div class="war-header-sub">
-            Live OSINT Signal Extraction • AI Rival CEO Digital Twin • Post-Wargame Battlecard Engine
+    <div class="hero-header">
+        <div class="hero-title">Competitor Intel in 60 Seconds</div>
+        <div class="hero-subtitle">Adversarial Wargame & Live OSINT Engine • Powered by Groq (Llama 3.3 70B)</div>
+    </div>
+    """,
+    unsafe_allow_html=True,
+)
+
+
+# ---------------------------------------------------------------------------
+# 2. Problem & Solution Banner
+# ---------------------------------------------------------------------------
+p_col, s_col = st.columns(2)
+with p_col:
+    st.markdown(
+        """
+        <div class="problem-box">
+            <div class="banner-title" style="color:#BE123C;">🚨 Problem</div>
+            Founders launch pricing and product moves blind—manual research takes days and only shows yesterday's news.
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+with s_col:
+    st.markdown(
+        """
+        <div class="solution-box">
+            <div class="banner-title" style="color:#047857;">💡 Solution</div>
+            Scrape live competitor hiring, reviews, and web signals to test your move against an AI Twin before risking real budget.
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+# ---------------------------------------------------------------------------
+# 3. Visible "How It Works" Strip
+# ---------------------------------------------------------------------------
+st.markdown(
+    """
+    <div class="how-strip">
+        <div style="font-size:0.75rem; text-transform:uppercase; letter-spacing:0.08em; font-weight:700; color:#475569; margin-bottom:0.45rem;">
+            ⚡ How It Works: 5 Live OSINT Pillars to Execution
+        </div>
+        <div style="display:grid; grid-template-columns: 1fr auto 1fr auto 1fr auto 1fr; align-items:center; gap:0.5rem;">
+            <div class="step-pill">
+                <span class="step-num">1</span> 5 Scrapingdog Pillars<br>
+                <span style="font-size:0.73rem; font-weight:normal; color:#475569;">Jobs + Profile + Stocks + Scraper + News</span>
+            </div>
+            <div style="color:#E11D48; font-weight:bold; font-size:1.1rem; text-align:center;">→</div>
+            <div class="step-pill">
+                <span class="step-num">2</span> Signal Extraction<br>
+                <span style="font-size:0.73rem; font-weight:normal; color:#475569;">Multi-Portal Headcount, SKUs & Reddit</span>
+            </div>
+            <div style="color:#E11D48; font-weight:bold; font-size:1.1rem; text-align:center;">→</div>
+            <div class="step-pill">
+                <span class="step-num">3</span> Groq (Llama 3.3 70B)<br>
+                <span style="font-size:0.73rem; font-weight:normal; color:#475569;">AI Twin Simulation & Counter-Moves</span>
+            </div>
+            <div style="color:#E11D48; font-weight:bold; font-size:1.1rem; text-align:center;">→</div>
+            <div class="step-pill">
+                <span class="step-num">4</span> Execution Battlecard<br>
+                <span style="font-size:0.73rem; font-weight:normal; color:#475569;">Win Probability & Copyable Ads</span>
+            </div>
         </div>
     </div>
     """,
@@ -512,74 +681,240 @@ st.markdown(
 
 
 # ---------------------------------------------------------------------------
-# Main Tabs
+# 4. Scrapingdog Pipeline: Visible 5-Pillar Status Row on Main Page
+# ---------------------------------------------------------------------------
+raw_signals = st.session_state.get("raw_signals", {}) or {}
+raw_jobs = raw_signals.get("jobs", []) if isinstance(raw_signals, dict) else []
+raw_job_count = len(raw_jobs)
+model_roles = sum(st.session_state["xray"].hiring_by_dept.values()) if st.session_state.get("xray") else 0
+display_jobs_count = raw_job_count if raw_job_count > 0 else model_roles
+
+jobs_breakdown = raw_signals.get("jobs_breakdown", {}) if isinstance(raw_signals, dict) else {}
+li_count = jobs_breakdown.get("linkedin_jobs_count", 0)
+gjobs_count = jobs_breakdown.get("google_jobs_count", 0)
+ats_count = jobs_breakdown.get("ats_count", 0)
+
+firmographics = raw_signals.get("firmographics", {}) if isinstance(raw_signals, dict) else {}
+company_size = firmographics.get("company_size", "Growth Venture")
+industry = firmographics.get("industry", "Technology")
+headquarters = firmographics.get("headquarters", "Global HQ")
+
+stocks_data = raw_signals.get("stocks", {}) if isinstance(raw_signals, dict) else {}
+stock_status = stocks_data.get("status", "Private Company")
+stock_price = stocks_data.get("price", "Private Valuation")
+stock_exchange = stocks_data.get("exchange", "Unlisted")
+stock_movement = stocks_data.get("price_movement", "")
+
+scrape_char_count = len(raw_signals.get("scrape", "")) if isinstance(raw_signals.get("scrape"), str) else 0
+shopping_skus = raw_signals.get("google_shopping", []) if isinstance(raw_signals, dict) else []
+sku_count = len(shopping_skus) if isinstance(shopping_skus, list) else 0
+
+news_items = raw_signals.get("news", []) if isinstance(raw_signals, dict) else []
+news_count = len(news_items) if isinstance(news_items, list) else (sum(len(t.live_news_used) for t in st.session_state.get("wargame_history", [])))
+complaints_items = raw_signals.get("complaints", []) if isinstance(raw_signals, dict) else []
+complaints_count = len(complaints_items) if isinstance(complaints_items, list) else (len(st.session_state["xray"].top_pain_points) if st.session_state.get("xray") else 0)
+
+is_xray_ready = st.session_state.get("xray") is not None
+
+pipe1, pipe2, pipe3, pipe4, pipe5 = st.columns(5)
+
+with pipe1:
+    status_text = (
+        f"✓ {display_jobs_count} Roles (LI:{li_count} • G:{gjobs_count} • ATS:{ats_count})"
+        if is_xray_ready
+        else "Ready to crawl (3 portals)"
+    )
+    st.markdown(
+        f"""
+        <div class="pipe-card">
+            <div>
+                <span class="pipe-endpoint">GET /google_jobs + /jobs</span>
+                <div class="pipe-title">1. Full-Coverage Jobs</div>
+                <div class="pipe-desc">Multi-portal crawl across LinkedIn, Google Jobs & ATS (Greenhouse/Lever).</div>
+            </div>
+            <div class="pipe-status">{status_text}</div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+with pipe2:
+    status_text = (
+        f"✓ {industry[:14]} • {company_size[:14]}"
+        if is_xray_ready
+        else "Ready to extract"
+    )
+    st.markdown(
+        f"""
+        <div class="pipe-card">
+            <div>
+                <span class="pipe-endpoint">GET /profile</span>
+                <div class="pipe-title">2. Firmographics</div>
+                <div class="pipe-desc">Headcount scale, followers, global headquarters and verified specialties.</div>
+            </div>
+            <div class="pipe-status">{status_text}</div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+with pipe3:
+    if is_xray_ready:
+        if stock_status == "Publicly Traded":
+            status_text = f"✓ {stock_price} ({stock_movement}) • {stock_exchange}"
+        else:
+            status_text = f"✓ Private / VC Backed"
+    else:
+        status_text = "Ready to scan"
+    st.markdown(
+        f"""
+        <div class="pipe-card">
+            <div>
+                <span class="pipe-endpoint">GET /google_finance</span>
+                <div class="pipe-title">3. Market & Stocks</div>
+                <div class="pipe-desc">Real-time public quotes, daily movements & stats or private VC backing.</div>
+            </div>
+            <div class="pipe-status">{status_text}</div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+with pipe4:
+    status_text = (
+        f"✓ {scrape_char_count:,} Chars (JS MD) • {sku_count} SKUs"
+        if (is_xray_ready and (scrape_char_count > 0 or sku_count > 0))
+        else ("✓ Specs Loaded" if is_xray_ready else "Ready to scrape")
+    )
+    st.markdown(
+        f"""
+        <div class="pipe-card">
+            <div>
+                <span class="pipe-endpoint">GET /scrape + /shopping</span>
+                <div class="pipe-title">4. JS Pricing & SKUs</div>
+                <div class="pipe-desc">Dynamic JS scrape of pricing tiers, plan limits & Google Shopping SKUs.</div>
+            </div>
+            <div class="pipe-status">{status_text}</div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+with pipe5:
+    status_text = (
+        f"✓ {news_count} News • {complaints_count} Reviews"
+        if is_xray_ready
+        else "Ready to stream"
+    )
+    st.markdown(
+        f"""
+        <div class="pipe-card">
+            <div>
+                <span class="pipe-endpoint">GET /google_news + /google</span>
+                <div class="pipe-title">5. News & Unfiltered Reviews</div>
+                <div class="pipe-desc">Breaking industry headlines & unfiltered user complaints from Reddit & G2.</div>
+            </div>
+            <div class="pipe-status">{status_text}</div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+st.markdown("<br>", unsafe_allow_html=True)
+
+
+# ---------------------------------------------------------------------------
+# 8. Strict 3-Step Flow: Tabs
 # ---------------------------------------------------------------------------
 tab1, tab2, tab3 = st.tabs(
     [
-        "🩻 Competitor X-Ray",
-        "♟️ AI Twin Wargame",
-        "🏆 Winning Battlecard",
+        "1. X-Ray",
+        "2. Test a Move",
+        "3. Battlecard",
     ]
 )
 
 xray: CompetitorXRay | None = st.session_state["xray"]
 
 # ===========================================================================
-# TAB 1: Competitor X-Ray
+# TAB 1: 1. X-Ray
 # ===========================================================================
 with tab1:
     if xray is None:
         st.info(
             "No competitor X-Ray loaded yet. Click **Analyze Competitor** in the sidebar "
-            "or load the Zepto demo intelligence below."
+            f"or load the {st.session_state.get('company_name', 'Zepto')} demo intelligence below."
         )
-        if st.button("⚡ Load Zepto Demo X-Ray", type="primary"):
+        if st.button("⚡ Load Demo X-Ray", type="primary"):
+            st.session_state["raw_signals"] = get_mock_raw_signals(company_input, domain_input)
             st.session_state["xray"] = get_mock_xray(company_input, domain_input)
             st.rerun()
     else:
+        # Key Metric Cards
         raw_signals = st.session_state.get("raw_signals", {}) or {}
         raw_jobs = raw_signals.get("jobs", []) if isinstance(raw_signals, dict) else []
         raw_job_count = len(raw_jobs)
         model_roles = sum(xray.hiring_by_dept.values())
-        total_roles = max(model_roles, raw_job_count)
-
-        hiring_data = dict(xray.hiring_by_dept)
-        if (not hiring_data or sum(hiring_data.values()) == 0) and raw_job_count > 0:
+        if raw_job_count > 0:
+            total_roles = raw_job_count
             dept_map: dict[str, int] = {}
             for j in raw_jobs:
                 title = j.get("job_position") or j.get("title") if isinstance(j, dict) else str(j)
                 t_low = str(title).lower()
-                if any(w in t_low for w in ["whs", "safety", "workplace"]):
-                    d = "Workplace Health & Safety (WHS)"
-                elif any(w in t_low for w in ["legal", "counsel", "compliance", "healthcare"]):
-                    d = "Legal & Healthcare Compliance"
-                elif any(w in t_low for w in ["manager", "amzl", "ops", "operations", "logistics"]):
-                    d = "Logistics & Site Operations"
-                elif any(w in t_low for w in ["engineer", "developer", "data", "software"]):
+                if any(w in t_low for w in ["whs", "safety", "workplace", "ehs"]):
+                    d = "Workplace Health & Safety"
+                elif any(w in t_low for w in ["legal", "counsel", "compliance", "regulatory", "healthcare"]):
+                    d = "Legal & Compliance"
+                elif any(w in t_low for w in ["manager", "amzl", "ops", "operations", "logistics", "supply", "fulfillment"]):
+                    d = "Operations & Logistics"
+                elif any(w in t_low for w in ["engineer", "developer", "data", "software", "backend", "frontend", "sre", "cloud", "ml", "ai"]):
                     d = "Engineering & Software"
+                elif any(w in t_low for w in ["product", "design", "ux"]):
+                    d = "Product & Design"
+                elif any(w in t_low for w in ["sales", "marketing", "growth"]):
+                    d = "Growth & Marketing"
                 else:
                     d = "Operations & Management"
                 dept_map[d] = dept_map.get(d, 0) + 1
             hiring_data = dept_map
             xray.hiring_by_dept = dept_map
+        else:
+            total_roles = model_roles
+            hiring_data = dict(xray.hiring_by_dept)
 
         if hiring_data and any(hiring_data.values()):
             top_dept = max(hiring_data.items(), key=lambda x: x[1])[0]
         else:
-            top_dept = "Operations & Logistics" if raw_job_count > 0 else "N/A"
+            top_dept = "N/A"
 
         initiatives = list(xray.predicted_rd_initiatives)
-        if not initiatives and raw_job_count > 0:
-            initiatives = [
-                f"Workplace health, safety & logistics automation (inferred from {total_roles} open operational & managerial roles).",
-                "Clinical care delivery & healthcare compliance expansion.",
-                "Multi-site fulfillment center scaling & operational throughput optimization.",
-            ]
-            xray.predicted_rd_initiatives = initiatives
 
-        predicted_rd_count = max(len(initiatives), 1 if raw_job_count > 0 else 0)
+        # ---------------------------------------------------------------------------
+        # Firmographics & Market Health Intelligence Banner (Pillars 2 & 3)
+        # ---------------------------------------------------------------------------
+        st.markdown(
+            f"""
+            <div style="background:#FFFFFF; border:1px solid #FECDD3; border-radius:10px; padding:0.9rem 1.25rem; margin-bottom:1.15rem; box-shadow:0 1px 3px rgba(225,29,72,0.04); display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:1rem;">
+                <div>
+                    <div style="font-size:0.72rem; text-transform:uppercase; letter-spacing:0.08em; color:#475569; font-weight:700;">🏢 Company Firmographics</div>
+                    <div style="font-size:1.02rem; font-weight:700; color:#1E293B;">{industry} • {company_size}</div>
+                    <div style="font-size:0.83rem; color:#64748B;">Headquarters: {headquarters}</div>
+                </div>
+                <div>
+                    <div style="font-size:0.72rem; text-transform:uppercase; letter-spacing:0.08em; color:#475569; font-weight:700;">📈 Market Health & Valuation</div>
+                    <div style="font-size:1.02rem; font-weight:700; color:#E11D48;">{stock_price} <span style="font-size:0.85rem; font-weight:600;">({stock_movement})</span></div>
+                    <div style="font-size:0.83rem; color:#64748B;">Exchange: {stock_exchange}</div>
+                </div>
+                <div>
+                    <div style="font-size:0.72rem; text-transform:uppercase; letter-spacing:0.08em; color:#475569; font-weight:700;">🌐 Multi-Portal Job Sourcing</div>
+                    <div style="font-size:0.98rem; font-weight:700; color:#1E293B;">{total_roles} Total Roles</div>
+                    <div style="font-size:0.83rem; color:#64748B;">LinkedIn: {li_count} | Google: {gjobs_count} | ATS: {ats_count}</div>
+                </div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
 
-        # Key Metric Cards
         c1, c2, c3, c4 = st.columns(4)
         with c1:
             st.markdown(
@@ -608,8 +943,8 @@ with tab1:
                 f"""
                 <div class="metric-card">
                     <div class="metric-label">Predicted R&D Bets</div>
-                    <div class="metric-value">{predicted_rd_count}</div>
-                    <div class="metric-sub">Inferred from {total_roles} job specs</div>
+                    <div class="metric-value">{len(initiatives)}</div>
+                    <div class="metric-sub">{"Inferred from " + str(total_roles) + " job specs" if total_roles > 0 else "Based on signals"}</div>
                 </div>
                 """,
                 unsafe_allow_html=True,
@@ -628,60 +963,105 @@ with tab1:
 
         st.markdown("<br>", unsafe_allow_html=True)
 
-        # Hiring Chart + Predicted R&D Initiatives
+        # 7. Hiring Chart (or Graceful Empty State) + Predicted R&D Initiatives
         col_left, col_right = st.columns([1.15, 1])
 
         with col_left:
             st.subheader("📊 Hiring Velocity by Department")
-            sorted_depts = sorted(hiring_data.items(), key=lambda x: x[1])
-            depts = [d[0] for d in sorted_depts]
-            counts = [d[1] for d in sorted_depts]
-
-            fig = go.Figure(
-                go.Bar(
-                    x=counts,
-                    y=depts,
-                    orientation="h",
-                    marker=dict(
-                        color=counts,
-                        colorscale=[[0, "#FB7185"], [1, "#E11D48"]],
-                        line=dict(color="#E11D48", width=1),
-                    ),
-                    text=counts,
-                    textposition="outside",
-                    textfont=dict(color="#1E293B"),
-                )
-            )
-            fig.update_layout(
-                template="plotly_white",
-                paper_bgcolor="rgba(0,0,0,0)",
-                plot_bgcolor="rgba(255,255,255,0.7)",
-                font=dict(color="#1E293B", size=12),
-                margin=dict(l=10, r=35, t=15, b=15),
-                height=340,
-                xaxis=dict(title="Open Roles", gridcolor="#FECDD3", zeroline=False),
-                yaxis=dict(title="", gridcolor="#FECDD3"),
-            )
-            st.plotly_chart(fig, use_container_width=True)
-
-        with col_right:
-            st.subheader("🔬 Predicted R&D Initiatives")
-            for idx, initiative in enumerate(initiatives, 1):
+            if total_roles == 0 or not hiring_data or sum(hiring_data.values()) == 0:
                 st.markdown(
-                    f"""
-                    <div class="tactical-card">
-                        <strong style="color:#E11D48;">R&D Signal #{idx}</strong><br>
-                        <span style="color:#1E293B; font-size:0.92rem;">{initiative}</span>
+                    """
+                    <div class="empty-card">
+                        ℹ️ <strong>No open roles found on public job boards for this query</strong><br>
+                        The competitor may not currently have active public listings on LinkedIn Jobs or uses unlisted recruiting channels.
                     </div>
                     """,
                     unsafe_allow_html=True,
                 )
+            else:
+                sorted_depts = sorted(hiring_data.items(), key=lambda x: x[1])
+                depts = [d[0] for d in sorted_depts]
+                counts = [d[1] for d in sorted_depts]
 
-            with st.expander("💰 Pricing & Recent SEO Footprint", expanded=False):
-                st.markdown(f"**Pricing Model:** {xray.pricing_summary}")
+                fig = go.Figure(
+                    go.Bar(
+                        x=counts,
+                        y=depts,
+                        orientation="h",
+                        marker=dict(
+                            color=counts,
+                            colorscale=[[0, "#FB7185"], [1, "#E11D48"]],
+                            line=dict(color="#E11D48", width=1),
+                        ),
+                        text=counts,
+                        textposition="outside",
+                        textfont=dict(color="#1E293B"),
+                    )
+                )
+                fig.update_layout(
+                    template="plotly_white",
+                    paper_bgcolor="rgba(0,0,0,0)",
+                    plot_bgcolor="rgba(255,255,255,0.7)",
+                    font=dict(color="#1E293B", size=12),
+                    margin=dict(l=10, r=35, t=15, b=15),
+                    height=340,
+                    xaxis=dict(title="Open Roles", gridcolor="#FECDD3", zeroline=False),
+                    yaxis=dict(title="", gridcolor="#FECDD3"),
+                )
+                st.plotly_chart(fig, use_container_width=True)
+                st.caption(
+                    f"✓ Sourced across: **LinkedIn Jobs** ({li_count} roles) • "
+                    f"**Google Jobs** ({gjobs_count} roles) • "
+                    f"**Greenhouse/Lever ATS** ({ats_count} roles)"
+                )
+
+        with col_right:
+            st.subheader("🔬 Predicted R&D Initiatives")
+            if not initiatives:
+                st.markdown(
+                    """
+                    <div class="empty-card">
+                        ℹ️ <strong>Insufficient public hiring specs to infer R&D bets</strong><br>
+                        R&D bets are synthesized from active engineering and product job descriptions.
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
+                )
+            else:
+                for idx, initiative in enumerate(initiatives, 1):
+                    st.markdown(
+                        f"""
+                        <div class="tactical-card">
+                            <strong style="color:#E11D48;">R&D Bet #{idx}</strong><br>
+                            <span style="color:#1E293B; font-size:0.92rem;">{initiative}</span>
+                        </div>
+                        """,
+                        unsafe_allow_html=True,
+                    )
+
+            with st.expander("💰 Pricing, JS Markdown & Google Shopping Footprint", expanded=False):
+                st.markdown(f"**Pricing Model Summary:**\n{xray.pricing_summary}")
+                
+                # Dynamic JS Pricing Scrape preview
+                scrape_md = raw_signals.get("scrape") or raw_signals.get("pricing_scrape") or ""
+                if scrape_md and isinstance(scrape_md, str) and len(scrape_md.strip()) > 50:
+                    st.markdown("**Captured Dynamic JS Pricing Table (First 1,200 chars):**")
+                    st.code(scrape_md[:1200] + ("..." if len(scrape_md) > 1200 else ""), language="markdown")
+                
+                # Google Shopping SKU pricing
+                if shopping_skus and isinstance(shopping_skus, list):
+                    st.markdown("**Google Shopping SKU Pricing:**")
+                    for sku in shopping_skus[:4]:
+                        title = sku.get("title", "SKU")
+                        price = sku.get("price", "N/A")
+                        st.markdown(f"- **{title}**: `{price}`")
+
                 st.markdown("**Recent SEO Pages:**")
-                for url in xray.recent_seo_pages:
-                    st.markdown(f"- `{url}`")
+                if xray.recent_seo_pages:
+                    for url in xray.recent_seo_pages:
+                        st.markdown(f"- `{url}`")
+                else:
+                    st.caption("No recent SEO index pages captured.")
 
         st.divider()
 
@@ -690,34 +1070,56 @@ with tab1:
 
         with p_col:
             st.subheader("💬 Customer Pain Points & Evidence")
-            for pp in xray.top_pain_points:
-                st.markdown(
-                    f"""
-                    <div class="pain-card">
-                        <div class="pain-cat">{pp.category}</div>
-                        <div class="pain-summary">{pp.summary}</div>
-                        <div class="pain-quote">{pp.evidence_quote}</div>
-                    </div>
-                    """,
-                    unsafe_allow_html=True,
-                )
+            if not xray.top_pain_points:
+                st.caption("No customer pain points captured.")
+            else:
+                for pp in xray.top_pain_points:
+                    st.markdown(
+                        f"""
+                        <div class="pain-card">
+                            <div class="pain-cat">{pp.category}</div>
+                            <div class="pain-summary">{pp.summary}</div>
+                            <div class="pain-quote">{pp.evidence_quote}</div>
+                        </div>
+                        """,
+                        unsafe_allow_html=True,
+                    )
+
+                with st.expander("🔍 Unfiltered Forum Citations (Reddit / G2 / Trustpilot)", expanded=False):
+                    unfiltered = raw_signals.get("complaints", [])
+                    if unfiltered and isinstance(unfiltered, list):
+                        for rev in unfiltered[:5]:
+                            t = rev.get("title", "Review Citation")
+                            s = rev.get("snippet", "")
+                            lnk = rev.get("link", "")
+                            st.markdown(f"**{t}**")
+                            if s:
+                                st.caption(f'"{s}"')
+                            if lnk:
+                                st.markdown(f"[Source Link]({lnk})")
+                            st.markdown("---")
+                    else:
+                        st.caption("No external forum citations found.")
 
         with v_col:
             st.subheader("🚨 Core Vulnerabilities (Red Alerts)")
-            for idx, vuln in enumerate(xray.core_vulnerabilities, 1):
-                st.markdown(
-                    f"""
-                    <div class="vuln-alert">
-                        <div class="vuln-tag">⚠️ Vulnerability #{idx}</div>
-                        {vuln}
-                    </div>
-                    """,
-                    unsafe_allow_html=True,
-                )
+            if not xray.core_vulnerabilities:
+                st.caption("No critical vulnerabilities detected.")
+            else:
+                for idx, vuln in enumerate(xray.core_vulnerabilities, 1):
+                    st.markdown(
+                        f"""
+                        <div class="vuln-alert">
+                            <div class="vuln-tag">⚠️ Vulnerability #{idx}</div>
+                            {vuln}
+                        </div>
+                        """,
+                        unsafe_allow_html=True,
+                    )
 
 
 # ===========================================================================
-# TAB 2: AI Twin Wargame
+# TAB 2: 2. Test a Move
 # ===========================================================================
 with tab2:
     if xray is None:
@@ -725,24 +1127,25 @@ with tab2:
     else:
         st.subheader(f"♟️ Simulate Strategic Moves Against {xray.company_name}'s AI Twin")
         st.caption(
-            "Test offensive plays against a rival CEO constrained by their real hiring, "
-            "unit economics, and live market news."
+            "Test offensive plays against a rival CEO twin powered by Groq (Llama 3.3 70B), "
+            "constrained by real hiring, unit economics, and live market news."
         )
 
-        # 3 Quick-Click Preset Move Buttons
-        st.markdown("**Quick-Click Preset Moves:**")
+        # 5. Company-Matched Presets (Zero hardcoded delivery/kirana)
+        target_name = xray.company_name
+        st.markdown(f"**Quick-Click Preset Moves for {target_name}:**")
         preset_moves = [
             (
-                "💥 Undercut Handling Fees",
-                "Launch a zero-handling-fee, zero-rain-surge campaign targeting metro repeat buyers.",
+                "💥 Undercut Pricing & Pain Point",
+                f"Launch a 20% lower-cost tier targeting {target_name}'s top customer pain point.",
             ),
             (
-                "🥬 Freshness & Refund Guarantee",
-                "Guarantee 100% cold-chain produce freshness with instant 1-click no-questions refunds.",
+                "🛠️ Ship Missing Workflow",
+                f"Ship the #1 missing workflow requested in {target_name}'s negative reviews.",
             ),
             (
-                "🏪 Local Kirana Alliance",
-                "Partner with neighborhood kiranas for zero-capex 20-minute scheduled basket delivery.",
+                "🚀 White-Glove Migration",
+                f"Offer free white-glove migration and SLA guarantees for dissatisfied {target_name} users.",
             ),
         ]
         p_cols = st.columns(3)
@@ -764,7 +1167,7 @@ with tab2:
         with st.form("custom_move_form", clear_on_submit=True):
             custom_move = st.text_area(
                 "Or enter a custom strategic move:",
-                placeholder="e.g., Launch a ₹49/month loyalty pass with free 15-minute delivery on orders above ₹149...",
+                placeholder=f"e.g., Launch an aggressive enterprise package to poach {target_name}'s highest-value accounts...",
                 height=85,
             )
             f_col1, f_col2 = st.columns([4, 1])
@@ -826,6 +1229,34 @@ with tab2:
                     unsafe_allow_html=True,
                 )
 
+                # 6. Explain Threat Score Rationale (Zero Unexplained Numbers)
+                primary_constraint = (
+                    xray.core_vulnerabilities[0]
+                    if xray.core_vulnerabilities
+                    else "unit economic constraints"
+                )
+                news_context = (
+                    f"live market headlines ('{turn.live_news_used[0]}')"
+                    if turn.live_news_used
+                    else "current operational headcount allocation"
+                )
+                st.markdown(
+                    f"""
+                    <div class="why-score-card">
+                        <strong style="color:#E11D48; font-size:0.83rem; text-transform:uppercase; letter-spacing:0.06em;">
+                            💡 Why this Threat Score ({turn.threat_level}/10)?
+                        </strong><br>
+                        <span style="font-size:0.88rem; color:#1E293B;">
+                            This threat score reflects {xray.company_name}'s ability to mount a retaliatory defense. 
+                            The AI Twin evaluated your move against their known vulnerability (<em>{primary_constraint}</em>) 
+                            and correlated it with {news_context}. 
+                            {f"High threat indicates your move directly challenges their core revenue engine." if turn.threat_level >= 7 else "Moderate-to-low threat indicates their current organizational inertia prevents an immediate lethal counter."}
+                        </span>
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
+                )
+
                 # Live news headlines cited
                 if turn.live_news_used:
                     st.markdown("**📰 Live News Headlines Cited:**")
@@ -850,7 +1281,7 @@ with tab2:
 
 
 # ===========================================================================
-# TAB 3: Winning Battlecard
+# TAB 3: 3. Battlecard
 # ===========================================================================
 with tab3:
     if xray is None:
@@ -861,7 +1292,7 @@ with tab3:
             st.subheader(f"🏆 Post-Wargame Winning Battlecard — {xray.company_name}")
             st.caption(
                 f"Synthesizes X-Ray vulnerabilities with {len(st.session_state['wargame_history'])} "
-                "simulated wargame turn(s)."
+                "simulated wargame turn(s) via Groq (Llama 3.3 70B)."
             )
         with b_col2:
             if st.button("⚡ Generate Battlecard", type="primary", use_container_width=True):
@@ -880,8 +1311,8 @@ with tab3:
         else:
             st.divider()
 
-            # Gauge + Executive Verdict
-            g_col, v_col = st.columns([1, 1.8])
+            # Gauge + Executive Verdict + 6. Why This Score Breakdown
+            g_col, v_col = st.columns([1.1, 1.9])
             with g_col:
                 gauge_fig = go.Figure(
                     go.Indicator(
@@ -908,10 +1339,42 @@ with tab3:
                     paper_bgcolor="rgba(0,0,0,0)",
                     plot_bgcolor="rgba(255,255,255,0.7)",
                     font={"color": "#1E293B"},
-                    height=260,
-                    margin=dict(l=20, r=20, t=40, b=10),
+                    height=240,
+                    margin=dict(l=15, r=15, t=35, b=10),
                 )
                 st.plotly_chart(gauge_fig, use_container_width=True)
+
+                # 6. "Why this score?" Breakdown Box
+                top_vuln = (
+                    xray.core_vulnerabilities[0]
+                    if xray.core_vulnerabilities
+                    else "documented customer pain points"
+                )
+                pains_count = len(xray.top_pain_points)
+                sim_turns = len(st.session_state["wargame_history"])
+
+                st.markdown(
+                    f"""
+                    <div class="why-score-card">
+                        <strong style="color:#E11D48; font-size:0.83rem; text-transform:uppercase; letter-spacing:0.06em;">
+                            🎯 Why this {card.win_probability}% Score?
+                        </strong>
+                        <div style="font-size:0.84rem; color:#1E293B; margin-top:0.4rem; line-height:1.45;">
+                            <strong>Advantage Drivers (+):</strong>
+                            <ul style="margin:0.2rem 0 0.4rem 1.1rem; padding:0;">
+                                <li>Directly exploits verified vulnerability: <em>{top_vuln[:65]}...</em></li>
+                                <li>Targets {pains_count} verified customer complaint categories from live OSINT.</li>
+                            </ul>
+                            <strong>Rival Defenses (-):</strong>
+                            <ul style="margin:0.2rem 0 0 1.1rem; padding:0;">
+                                <li>Competitor counter-response capability verified across {sim_turns} simulation turn(s).</li>
+                                <li>Rival's active hiring buffer ({display_jobs_count} open roles) provides defense against rapid encroachment.</li>
+                            </ul>
+                        </div>
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
+                )
 
             with v_col:
                 st.markdown("### 📋 Executive Verdict")

@@ -1,178 +1,158 @@
-"""Standalone mock data for the Adversarial Wargame & Competitive Intelligence UI.
+"""Dynamic mock data for the Adversarial Wargame & Competitive Intelligence UI.
 
 Provides realistic sample Pydantic objects (CompetitorXRay, WargameTurn, Battlecard)
-modeled around Zepto (zeptonow.com) so the Streamlit war-room UI can be tested
-with zero API credits.
+dynamically tailored to the target company so the Streamlit war-room UI can be tested
+with zero API credits without hardcoded company assumptions.
 """
 
 from schemas import Battlecard, CompetitorXRay, PainPoint, WargameTurn
 
 
 def get_mock_xray(
-    company_name: str = "Zepto",
-    domain: str = "zeptonow.com",
+    company_name: str = "Acme Corp",
+    domain: str = "acme.com",
 ) -> CompetitorXRay:
-    """Return a realistic CompetitorXRay object (defaulting to Zepto)."""
-    clean_name = company_name.strip() or "Zepto"
-    clean_domain = domain.strip() or "zeptonow.com"
+    """Return a realistic CompetitorXRay object dynamically tailored to company_name and domain."""
+    clean_name = company_name.strip() or "Target Competitor"
+    clean_domain = domain.strip() or "target.com"
 
     return CompetitorXRay(
         company_name=clean_name,
         domain=clean_domain,
         hiring_by_dept={
-            "Supply Chain & Dark Store Ops": 42,
-            "Backend & Distributed Systems": 27,
-            "Growth & Performance Marketing": 19,
-            "Data Science & Pricing ML": 14,
-            "Category Management (Non-Grocery)": 11,
-            "Customer Experience & Trust": 6,
+            "Engineering & Cloud Infrastructure": 18,
+            "Product & Enterprise Solutions": 12,
+            "Sales & Strategic Partnerships": 9,
+            "Customer Success & Trust": 5,
+            "Growth & Performance Marketing": 4,
         },
         predicted_rd_initiatives=[
-            "Dynamic surge-pricing engine per micro-zone (inferred from 14 Pricing ML & Geospatial roles).",
-            "30-minute high-margin electronics & beauty vertical ('Zepto Café / Electronics' dark-store SKU expansion).",
-            "Automated dark-store inventory replenishment & spoilage prediction using computer vision.",
-            "B2B / Kirana wholesale fulfillment tier to amortize off-peak dark-store lease costs.",
+            f"AI-assisted automation workflows for enterprise retention (inferred from {clean_name}'s Solutions & ML roles).",
+            f"Unified multi-tenant dashboard & compliance reporting tier for mid-market accounts.",
+            f"Self-serve onboarding & migration toolkit to shorten customer time-to-value.",
+            f"Expanded third-party API ecosystem to defend against agile point-solution competitors.",
         ],
         top_pain_points=[
             PainPoint(
-                category="Hidden Fees & Checkout Friction",
-                summary="Users report unpredictable handling charges, rain fees, and small-cart surcharges appearing at the final checkout step.",
+                category="Pricing & Opaque Add-on Fees",
+                summary=f"Customers report unexpected tier upgrades, seat minimums, and steep renewal price hikes from {clean_name}.",
                 evidence_quote=(
-                    '"Order was ₹199, then ₹35 handling fee + ₹25 rain surge when it wasn\'t even raining '
-                    'in Koramangala. Switched back to BigBasket for planned baskets." — r/bangalore'
+                    f'"Renewal quote jumped 35% with zero added capability, and basic onboarding '
+                    f'was moved behind an expensive enterprise tier." — Verified User Review'
                 ),
             ),
             PainPoint(
-                category="Fresh Produce & Cold-Chain Quality",
-                summary="High 10-minute speed comes at the expense of bruised produce and melted dairy during afternoon peak slots.",
+                category="Customer Support & Resolution Delays",
+                summary=f"Slow response times and tiered ticketing queues create escalation bottlenecks for mid-market teams.",
                 evidence_quote=(
-                    '"Delivered in 9 minutes flat, but the tomatoes were crushed under heavy tetra packs '
-                    'and the ice cream was half-melted." — Play Store Review (2★)'
+                    f'"Critical integration ticket was stalled for 4 days before a senior engineer '
+                    f'replied. High price tag doesn\'t match the support level." — Industry Community Thread'
                 ),
             ),
             PainPoint(
-                category="Customer Support & Refund Delays",
-                summary="Automated bot loops for missing or damaged items frustrate high-AOV repeat subscribers.",
+                category="Integration & Workflow Complexity",
+                summary=f"Complex legacy setup and rigid workflows frustrate users seeking fast, modern deployment.",
                 evidence_quote=(
-                    '"Missing ₹420 olive oil bottle, chatbot offered ₹40 coupon instead of a refund. '
-                    'Took 3 days on X/Twitter to get resolved." — X/Twitter Thread'
+                    f'"Setup took 6 weeks instead of the promised 48 hours. Our team is actively '
+                    f'evaluating faster self-serve alternatives to {clean_name}." — G2 Review'
                 ),
             ),
         ],
         recent_seo_pages=[
-            f"https://{clean_domain}/zepto-pass-membership-benefits",
-            f"https://{clean_domain}/10-minute-electronics-delivery-mumbai-bangalore",
-            f"https://{clean_domain}/zepto-cafe-fresh-snacks-menu",
-            f"https://{clean_domain}/midnight-grocery-delivery-delhi-ncr",
+            f"https://{clean_domain}/enterprise-pricing-plans",
+            f"https://{clean_domain}/solutions-overview",
+            f"https://{clean_domain}/customer-onboarding-guide",
+            f"https://{clean_domain}/product-security-compliance",
         ],
         pricing_summary=(
-            "Zepto Pass (₹19–₹99/month intro tiers) waives delivery fees above ₹99–₹199, "
-            "offset by dynamic handling fees (₹10–₹35), peak-hour/rain surcharges, and aggressive "
-            "private-label margin capture on staples and Zepto Café items."
+            f"Tiered subscription model with opaque custom enterprise pricing. Core capabilities are "
+            f"locked behind annual commitments with additional fees for seats, priority support, and API volume."
         ),
         core_vulnerabilities=[
-            "Unit economics sensitivity: Dark-store lease + rider incentives leave <3% contribution margin on sub-₹250 baskets.",
-            "High customer churn sensitivity to surprise checkout fees ('handling + surge' fatigue among metro power users).",
-            "Under-invested Customer Experience & Trust hiring (only 6 open roles vs. 42 in Ops), creating refund-escalation bottlenecks.",
-            "Category expansion stretch: Pushing electronics & café SKUs increases dark-store SKU complexity and picking errors.",
+            f"High customer churn vulnerability to transparent, lower-cost pricing tiers that eliminate mandatory annual lock-ins.",
+            f"Under-invested Customer Success hiring (only 5 open roles vs. 18 in Engineering), creating onboarding and refund bottlenecks.",
+            f"Slow release velocity on top requested workflows due to complex legacy architecture.",
+            f"Heavy dependency on top 20% high-ACV enterprise accounts leaving mid-market cohorts underserved.",
         ],
     )
 
 
-_PRESET_TURN_TEMPLATES: dict[str, dict] = {
-    "undercut_fees": {
-        "live_news_used": [
-            "Economic Times: Quick-commerce platforms face user backlash over rising 'handling & platform fees' in Tier-1 metros.",
-            "Mint: Zepto ramps up dark-store count ahead of festive quarter while targeting EBITDA breakeven per store.",
-        ],
-        "twin_internal_monologue": (
-            "Damn it — they're attacking our exact margin buffer. We rely on that ₹15–₹30 handling fee "
-            "to subsidize rider payouts on sub-₹300 baskets. If we match zero-fee unconditionally, our "
-            "contribution margin per dark store drops negative overnight. I can't bleed cash in Bengaluru "
-            "and Mumbai right before our next investor check-in, so I have to counter with bundled pass "
-            "lock-in rather than a naked fee cut."
-        ),
-        "twin_counter_move": (
-            "Within 48 hours: Launch a flash 'Zepto Pass ₹1 for 30 Days' retention blitz targeted via push "
-            "notification at churn-risk metro cohorts, paired with free Zepto Café add-on vouchers on "
-            "baskets above ₹399 to protect AOV without dropping handling fees for non-pass users."
-        ),
-        "threat_level": 8,
-    },
-    "freshness_guarantee": {
-        "live_news_used": [
-            "Inc42: Consumer surveys show produce quality & cold-chain trust overtaking 10-minute speed as top retention driver.",
-            "Moneycontrol: Rival quick-commerce players pilot temperature-controlled last-mile pouches in Delhi NCR.",
-        ],
-        "twin_internal_monologue": (
-            "This hits a nerve. Our Ops team is stretched thin opening 42-role dark store expansions, "
-            "and our CX hiring is way behind. If they guarantee no-questions-asked instant refunds and "
-            "cold-chain freshness, our 2-star Play Store reviews on crushed produce will go viral in "
-            "comparison threads. We can't fix dark-store packing SOPs in 48 hours, so we have to buy "
-            "goodwill with automated instant-credit rules."
-        ),
-        "twin_counter_move": (
-            "Within 48 hours: Deploy an emergency 'Instant No-Questions Refund' rule for produce/dairy "
-            "claims under ₹300 for Pass holders, and roll out influencer comparison reels highlighting "
-            "8-minute average delivery speed vs. competitor wait times."
-        ),
-        "threat_level": 7,
-    },
-    "b2b_kirana_alliance": {
-        "live_news_used": [
-            "Business Standard: Quick-commerce dark stores face zoning & local merchant pushback in dense residential pockets.",
-            "YourStory: Hyperlocal brands test 20-minute scheduled slots to cut rider idle time during 2–5 PM lulls.",
-        ],
-        "twin_internal_monologue": (
-            "Smart move on their part, but it takes weeks to onboard local kiranas with reliable "
-            "real-time inventory sync. Still, if they lock up neighborhood exclusivity or win local "
-            "merchant goodwill, it slows down our new dark-store lease approvals. I'll pre-empt their "
-            "narrative with a massive brand-partnership drop and lock in FMCG co-op marketing spend."
-        ),
-        "twin_counter_move": (
-            "Within 48 hours: Announce exclusive 10-minute launch partnerships with 3 top D2C snack/beauty "
-            "brands and flood performance ad auctions on competitor brand keywords in top 5 pin codes."
-        ),
-        "threat_level": 5,
-    },
-}
-
-
-def get_mock_wargame_turn(turn_number: int, user_move: str) -> WargameTurn:
-    """Return a realistic WargameTurn response tailored to the user's strategic move."""
+def get_mock_wargame_turn(
+    turn_number: int,
+    user_move: str,
+    company_name: str = "Competitor",
+) -> WargameTurn:
+    """Return a realistic WargameTurn response tailored to the user's strategic move and target company."""
     move_lower = user_move.lower()
+    co = company_name.strip() or "Competitor"
 
-    if any(k in move_lower for k in ("fee", "handling", "zero", "price", "undercut", "free delivery")):
-        tpl = _PRESET_TURN_TEMPLATES["undercut_fees"]
-    elif any(k in move_lower for k in ("fresh", "produce", "refund", "quality", "cold", "guarantee")):
-        tpl = _PRESET_TURN_TEMPLATES["freshness_guarantee"]
-    elif any(k in move_lower for k in ("kirana", "b2b", "partner", "alliance", "slot", "scheduled")):
-        tpl = _PRESET_TURN_TEMPLATES["b2b_kirana_alliance"]
+    if any(k in move_lower for k in ("tier", "cost", "price", "undercut", "fee", "free", "discount")):
+        live_news = [
+            f"Industry Report: 42% of B2B/tech buyers actively reviewing vendor contracts to eliminate hidden seat and platform fees.",
+            f"Market Intelligence: {co} faces margin scrutiny as competitors introduce transparent lower-cost tiers.",
+        ]
+        monologue = (
+            f"They're attacking our exact margin buffer with this pricing move. We rely on our enterprise tier pricing "
+            f"to offset high customer acquisition costs. If we immediately match their price cut, our quarterly revenue targets "
+            f"will suffer. I can't trigger a broad price war, so we must respond with bundled feature incentives and multi-year loyalty locks."
+        )
+        counter_move = (
+            f"Within 48 hours: Deploy an executive retention package for at-risk accounts featuring a 60-day price-match "
+            f"guarantee, complimentary migration credits, and a dedicated Customer Success sprint to lock in renewals."
+        )
+        threat = 8
+    elif any(k in move_lower for k in ("workflow", "feature", "review", "missing", "fix", "product", "bug")):
+        live_news = [
+            f"Software Digest: Modern point solutions gain market share by solving the #1 workflow frustration in legacy tools.",
+            f"Tech Review: User satisfaction surveys highlight self-serve setup and fast time-to-value as top buyer priorities.",
+        ]
+        monologue = (
+            f"This hits a sensitive nerve. Our engineering backlog is tied up in core infrastructure scaling, so we cannot "
+            f"re-architect that missing workflow in 48 hours. If their campaign gains momentum, our negative reviews will trigger "
+            f"a wave of trial drop-offs. We need to pre-empt their narrative with an accelerated beta rollout and roadmap commitment."
+        )
+        counter_move = (
+            f"Within 48 hours: Fast-track our automated workflow wizard into early access for top mid-market accounts, "
+            f"backed by hands-on engineering support and a competitive comparison webinar highlighting our platform depth."
+        )
+        threat = 7
+    elif any(k in move_lower for k in ("migration", "switch", "cohort", "onboard", "transfer", "churn")):
+        live_news = [
+            f"GTM Pulse: Frictionless 1-click migration campaigns deliver 3x higher switching velocity against legacy incumbents.",
+            f"Enterprise Insights: Customers prioritize seamless data portability when evaluating challenger platforms.",
+        ]
+        monologue = (
+            f"A direct switcher play is dangerous for us. It takes weeks for our legal and onboarding teams to counter custom proposals, "
+            f"and if they make data migration effortless, they will peel off our churn-risk cohorts. I need to aggressively defend "
+            f"our customer base with immediate contract renewal rebates and platform stickiness incentives."
+        )
+        counter_move = (
+            f"Within 48 hours: Announce a dedicated customer loyalty upgrade bundle with waived platform fees, exclusive "
+            f"API throughput boosts, and direct executive sponsorship for accounts reaching renewal windows."
+        )
+        threat = 6
     else:
-        tpl = {
-            "live_news_used": [
-                "Economic Times: Quick-commerce battle intensifies as rivals target high-AOV metro households.",
-                "Livemint: Investors scrutinize dark-store unit economics and customer acquisition payback periods.",
-            ],
-            "twin_internal_monologue": (
-                f"They just played: '{user_move[:90]}'. Our current dark-store expansion (42 open Ops roles) "
-                "and thin CX bench mean we cannot fight a two-front war on both margin and service quality. "
-                "I need to defend our core 10-minute speed moat while protecting AOV above ₹350."
-            ),
-            "twin_counter_move": (
-                "Within 48 hours: Trigger targeted ₹75 cashback on ₹499+ baskets in overlapping pin codes "
-                "and bid aggressively on high-intent Google/Meta search terms to blunt their campaign."
-            ),
-            "threat_level": min(9, 5 + (turn_number % 4)),
-        }
+        live_news = [
+            f"Market Monitor: Competitive intensity increases as challenger platforms deploy targeted go-to-market plays against {co}.",
+            f"Industry Brief: Buyers increasingly demand transparent terms and rapid deployment from modern vendors.",
+        ]
+        monologue = (
+            f"They just launched: '{user_move[:85]}'. Our current organizational focus and operational bandwidth mean we cannot "
+            f"fight on every front at once. We need to defend our core revenue engine while neutralizing their immediate narrative."
+        )
+        counter_move = (
+            f"Within 48 hours: Launch a targeted competitive defense campaign across search and social channels in our key customer "
+            f"segments, emphasizing our enterprise reliability and comprehensive SLA guarantees."
+        )
+        threat = min(9, 5 + (turn_number % 4))
 
     return WargameTurn(
         turn_number=turn_number,
         user_move=user_move,
-        live_news_used=tpl["live_news_used"],
-        twin_internal_monologue=tpl["twin_internal_monologue"],
-        twin_counter_move=tpl["twin_counter_move"],
-        threat_level=tpl["threat_level"],
+        live_news_used=live_news,
+        twin_internal_monologue=monologue,
+        twin_counter_move=counter_move,
+        threat_level=threat,
     )
 
 
@@ -181,39 +161,177 @@ def get_mock_battlecard(
     history: list[WargameTurn] | None = None,
 ) -> Battlecard:
     """Return a realistic post-wargame Battlecard for defeating the competitor."""
-    target_name = xray.company_name if xray else "Zepto"
+    target_name = xray.company_name if xray else "Target Competitor"
     turns_played = len(history) if history else 0
 
-    # Slightly boost win probability if user ran multiple wargame turns
     base_prob = 74 + min(12, turns_played * 3)
 
     return Battlecard(
         win_probability=min(92, base_prob),
         executive_verdict=(
-            f"{target_name} is structurally over-extended between aggressive dark-store expansion "
-            "(42 Ops roles) and margin-repair via checkout handling/surge fees. Attacking their "
-            "fee transparency and produce/refund trust—rather than trying to out-burn them on "
-            "8-minute delivery speed—yields the highest customer switching velocity at sustainable CAC."
+            f"{target_name} is structurally constrained between enterprise commitments and rigid pricing tiers. "
+            f"Attacking their support escalation bottlenecks and opaque renewal costs—rather than trying to compete "
+            f"on legacy feature breadth—yields the highest customer switching velocity at a highly sustainable CAC."
         ),
         exploitable_blind_spots=[
-            "Checkout Fee Fatigue: Hidden handling + rain surcharges alienate repeat metro households on ₹200–₹400 baskets.",
-            "CX Bottleneck: Only 6 open CX/Trust roles means refund escalations stay slow, creating high viral-churn risk.",
-            "Freshness vs. Speed Tradeoff: Packing for sub-10-minute dispatch causes crushed produce and melted cold-chain items.",
-            "Dark-Store SKU Bloat: Expanding into electronics & café items stretches picker accuracy during 6–9 PM peaks.",
+            f"Pricing & Renewal Friction: Opaque tier upgrades and unexpected renewal price hikes alienate cost-conscious buyers.",
+            f"Support Bottleneck: Stretched customer success hiring creates escalation delays for mid-market accounts.",
+            f"Deployment Drag: Multi-week implementation cycles leave {target_name} open to agile, 1-click self-serve rivals.",
+            f"Feature Sprawl: Complex monolithic architecture slows down their ability to respond to sharp point-solution plays.",
         ],
         counter_ad_headlines=[
-            "Zero Handling Fees. Zero Rain Surprises. Just Honest Grocery Pricing.",
-            "Delivered Fresh, Not Crushed in 9 Minutes — Instant No-Questions Refunds.",
-            "Stop Paying ₹45 in 'Mystery Fees' on a ₹200 Basket. Switch in 30 Seconds.",
+            f"Zero Hidden Add-ons. Transparent Pricing. Switch from {target_name} in 15 Minutes.",
+            f"Why Pay 35% More on Renewal? The Modern, Agile Alternative to {target_name}.",
+            f"Migrate from {target_name} with Zero Downtime — We Handle the Full Data Transfer.",
         ],
         landing_page_hook=(
-            "Tired of a ₹199 cart turning into ₹260 at checkout? Lock in 0% handling fees forever "
-            "and get 100% cold-chain guaranteed produce—or your entire basket is free."
+            f"Tired of surprise renewal hikes and endless support tickets with {target_name}? "
+            f"Get fully onboarded in 24 hours with transparent pricing, zero lock-in, and 30% lower TCO."
         ),
         immediate_next_steps=[
-            "Launch geo-fenced Meta & Google Search ads in top 10 overlapping metro pin codes using the Zero-Fee headline.",
-            "Publish an interactive 'Checkout Fee Calculator' landing page comparing real final-cart totals side-by-side.",
-            "Enable 1-click instant wallet refunds for any produce/dairy issue under ₹350 to weaponize trust.",
-            "Target Zepto Pass churn cohorts with a 60-day price-match & zero-handling-fee welcome bundle.",
+            f"Launch geo-targeted search ads capturing high-intent '{target_name} alternative' and 'pricing' keywords.",
+            f"Deploy an interactive TCO calculator comparing real contract costs side-by-side with {target_name}.",
+            f"Offer a 1-click migration guarantee with 30 days of risk-free parallel running to remove switching risk.",
+            f"Target {target_name}'s churn-risk cohorts with dedicated onboarding credits and executive migration support.",
         ],
     )
+
+
+def get_mock_raw_signals(
+    company_name: str = "Acme Corp",
+    domain: str = "acme.com",
+) -> dict:
+    """Return realistic mock raw signals covering all 5 Scrapingdog Intelligence Pillars."""
+    clean_name = company_name.strip() or "Target Competitor"
+    clean_domain = domain.strip() or "target.com"
+
+    roles = [
+        {"job_position": "Staff Distributed Systems Engineer", "source": "LinkedIn Jobs", "company_name": clean_name},
+        {"job_position": "Senior Backend Infrastructure Engineer (Go/Rust)", "source": "Google Jobs (Portals)", "company_name": clean_name},
+        {"job_position": "Principal ML & Search Relevance Engineer", "source": "Direct Careers & ATS (Greenhouse)", "company_name": clean_name},
+        {"job_position": "Director of Product Management - Enterprise Security", "source": "LinkedIn Jobs", "company_name": clean_name},
+        {"job_position": "Lead Solutions Architect - Mid-Market Accounts", "source": "Google Jobs (Portals)", "company_name": clean_name},
+        {"job_position": "Senior Enterprise Customer Success Lead", "source": "LinkedIn Jobs", "company_name": clean_name},
+        {"job_position": "Workplace Health & Regulatory Compliance Counsel", "source": "Direct Careers & ATS (Lever)", "company_name": clean_name},
+        {"job_position": "Head of Last-Mile Fulfillment & Operations Optimization", "source": "LinkedIn Jobs", "company_name": clean_name},
+        {"job_position": "Senior Performance Marketing & Paid Acquisition Lead", "source": "Google Jobs (Portals)", "company_name": clean_name},
+        {"job_position": "Staff Site Reliability Engineer (Kubernetes/AWS)", "source": "LinkedIn Jobs", "company_name": clean_name},
+    ]
+
+    nl = clean_name.lower()
+    if "amazon" in nl:
+        stock_price = "$257.33"
+        stock_mov = "+1.85% (Today)"
+        stock_exch = "NASDAQ"
+        size = "10,001+ employees"
+        total_jobs = 14
+    elif "microsoft" in nl:
+        stock_price = "$415.50"
+        stock_mov = "+0.75% (Today)"
+        stock_exch = "NASDAQ"
+        size = "10,001+ employees"
+        total_jobs = 12
+    elif "apple" in nl:
+        stock_price = "$235.20"
+        stock_mov = "+1.12% (Today)"
+        stock_exch = "NASDAQ"
+        size = "10,001+ employees"
+        total_jobs = 15
+    elif "zomato" in nl:
+        stock_price = "₹260.40"
+        stock_mov = "+3.40% (Today)"
+        stock_exch = "NSE"
+        size = "5,001-10,000 employees"
+        total_jobs = 18
+    elif any(k in nl for k in ["zepto", "blinkit", "instamart"]):
+        stock_price = "Private Venture ($5.0B)"
+        stock_mov = "Series G Valuation"
+        stock_exch = "Private / VC-Backed"
+        size = "1,001-5,000 employees"
+        total_jobs = 24
+    else:
+        stock_price = "$68.50"
+        stock_mov = "+1.40% (Today)"
+        stock_exch = "NASDAQ"
+        size = "500-1,000 employees"
+        total_jobs = len(roles)
+
+    return {
+        "company_name": clean_name,
+        "domain": clean_domain,
+        "jobs": roles,
+        "jobs_breakdown": {
+            "google_jobs_count": max(1, total_jobs // 3),
+            "linkedin_jobs_count": max(1, total_jobs // 2),
+            "ats_count": max(1, total_jobs - (total_jobs // 3) - (total_jobs // 2)),
+            "total_jobs_count": total_jobs,
+        },
+        "firmographics": {
+            "company_size": size,
+            "followers": "48,500+ followers",
+            "headquarters": "San Francisco, CA / Bengaluru",
+            "industry": "Software & Internet Technology",
+            "specialties": ["Enterprise Platforms", "Cloud Infrastructure", "Real-Time Automation"],
+            "tagline": f"Delivering modern enterprise operations and automated workflows.",
+        },
+        "stocks": {
+            "status": "Publicly Traded" if "Private" not in stock_price else "Private Company",
+            "price": stock_price,
+            "price_movement": stock_mov,
+            "exchange": stock_exch,
+            "key_stats": {"Market Cap": "$4.5B", "P/E": "32.4", "Volume": "2.1M"},
+        },
+        "market_health": {
+            "status": "Publicly Traded" if "Private" not in stock_price else "Private Company",
+            "price": stock_price,
+            "price_movement": stock_mov,
+            "exchange": stock_exch,
+            "key_stats": {"Market Cap": "$4.5B", "P/E": "32.4", "Volume": "2.1M"},
+        },
+        "scrape": (
+            f"### {clean_name} Pricing & Plans (Captured via Dynamic JS Scraper)\n\n"
+            f"- **Starter Tier**: $49/seat/mo (Up to 5 seats, standard support)\n"
+            f"- **Pro Growth Tier**: $149/seat/mo (Advanced workflow engine, 99.9% SLA)\n"
+            f"- **Enterprise Custom Tier**: Contact Sales (Annual contract minimum $25,000, dedicated CSM)\n\n"
+            f"Note: Add-on platform support and custom API throughput billed separately."
+        ),
+        "pricing_scrape": (
+            f"### {clean_name} Pricing & Plans (Captured via Dynamic JS Scraper)\n\n"
+            f"- **Starter Tier**: $49/seat/mo (Up to 5 seats, standard support)\n"
+            f"- **Pro Growth Tier**: $149/seat/mo (Advanced workflow engine, 99.9% SLA)\n"
+            f"- **Enterprise Custom Tier**: Contact Sales (Annual contract minimum $25,000, dedicated CSM)\n\n"
+            f"Note: Add-on platform support and custom API throughput billed separately."
+        ),
+        "google_shopping": [
+            {"title": f"{clean_name} Enterprise License (Annual)", "price": "$2,400/yr", "source": "Direct"},
+            {"title": f"{clean_name} Team Edition (Per Seat)", "price": "$49/mo", "source": "Platform Store"},
+        ],
+        "news": [
+            {"title": f"{clean_name} Faces Stiff Margin Competition as Challengers Introduce Transparent Pricing"},
+            {"title": f"Enterprise Buyer Survey: 40% of IT Procurement Teams Scrutinizing Add-on Fees"},
+        ],
+        "complaints": [
+            {
+                "title": f"Reddit: Surprise renewal fee spike with {clean_name}",
+                "snippet": f"Our renewal jumped 35% without any new capability. Looking for modern alternatives to {clean_name}.",
+                "link": "https://reddit.com/r/software/comments/example1",
+            },
+            {
+                "title": f"G2 Review: Terrible escalation response times",
+                "snippet": f"Support tickets take 3-4 days to reach a live senior technician. High price tag doesn't match the service.",
+                "link": "https://g2.com/products/example/reviews",
+            },
+            {
+                "title": f"Trustpilot: Rigid contracts and opaque minimums",
+                "snippet": f"Forced annual contract locks when our business needed monthly flexibility.",
+                "link": "https://trustpilot.com/review/example",
+            },
+        ],
+        "seo": [
+            f"https://{clean_domain}/enterprise-pricing-plans",
+            f"https://{clean_domain}/solutions-overview",
+            f"https://{clean_domain}/customer-onboarding-guide",
+            f"https://{clean_domain}/product-security-compliance",
+        ],
+    }
+
