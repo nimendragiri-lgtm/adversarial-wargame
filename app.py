@@ -59,6 +59,14 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
+# Sync Streamlit Cloud secrets (st.secrets) into os.environ when configured
+try:
+    for _secret_key in ("SCRAPINGDOG_API_KEY", "GROQ_API_KEY", "GROQ_MODEL", "CACHE_DB_PATH", "CACHE_DISABLED"):
+        if not os.getenv(_secret_key) and _secret_key in st.secrets:
+            os.environ[_secret_key] = str(st.secrets[_secret_key])
+except Exception:
+    pass
+
 WAR_ROOM_CSS = """
 <style>
     /* Global Soft Rose / Light Pink Palette */
@@ -590,7 +598,7 @@ with st.sidebar:
     if use_demo_cache:
         st.warning("DEMO MODE: static sample data, not live intelligence.")
     elif not has_live_keys:
-        st.error("SCRAPINGDOG_API_KEY and/or GROQ_API_KEY missing from .env")
+        st.error("SCRAPINGDOG_API_KEY and/or GROQ_API_KEY missing from .env or Streamlit Secrets")
 
     st.divider()
     active_target_co = st.session_state.get("active_company") or (st.session_state["xray"].company_name if st.session_state.get("xray") else company_input)
