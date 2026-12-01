@@ -1,10 +1,10 @@
 from schemas import CompetitorXRay, WargameTurn, Battlecard
 
 # --- LAPTOP 1: scraper_engine.py ---
-def fetch_all_competitor_signals(domain: str, company_name: str) -> dict:
+def fetch_all_competitor_signals(domain: str, company_name: str, force_refresh: bool = False, ticker_override: str = "") -> dict:
     raise NotImplementedError
 
-def fetch_live_market_news(query: str) -> list[dict]:
+def fetch_live_market_news(query: str, force_refresh: bool = False, limit: int = 8) -> list[dict]:
     raise NotImplementedError
 
 # --- LAPTOP 2: agents.py ---

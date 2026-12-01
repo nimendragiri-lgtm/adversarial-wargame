@@ -1,430 +1,405 @@
-"""Competitive Intelligence and Adversarial Wargame Agents (Groq SDK).
+"""Groq-powered analysis agents.
 
-Powered by Groq's official Python SDK using llama-3.3-70b-versatile for
-rapid, evidence-backed OSINT synthesis, AI Rival CEO Twin simulation, and
-winning battlecard generation with structured Pydantic outputs and resilient fallbacks.
+What changed vs. the old version
+  * ROOT CAUSE of the fake "Final checkout price jumped..." quotes and the generic
+    "mandatory annual lock-ins" vulnerabilities: build_competitor_xray() sent a prompt that
+    embedded the whole signals payload twice (14k+ chars of markdown + raw profile + ...),
+    the Groq call failed (413/429 request-too-large or validation error), the exception was
+    swallowed and a *hardcoded* fallback silently replaced the analysis.
+    Now: prompts are compacted and auto-shrink on size errors, validation errors get one
+    repair attempt, and if the LLM still fails we return a clearly-labelled DEGRADED x-ray
+    built only from real scraped data (no invented quotes, no boilerplate vulnerabilities).
+  * Evidence quotes are verified against the scraped reviews; unsupported ones are dropped.
+  * hiring_by_dept is validated to sum to the real role count (deterministic classifier fallback).
+  * Wargame / battlecard never fall back to mock data; they raise, and the UI shows the error.
+  * Model list is discovered from Groq at runtime (the old list contained an id that does not exist).
+  * Every prompt carries today's date so the model reasons about recency.
 """
-
 from __future__ import annotations
 
 import json
 import os
+import re
+import time
+from datetime import datetime
+from functools import lru_cache
 from pathlib import Path
-from typing import Any, Optional, TypeVar
+from typing import Callable, Optional, TypeVar
 
 from dotenv import find_dotenv, load_dotenv
 from groq import Groq
 from pydantic import BaseModel
 
-from mock_data import (
-    get_mock_battlecard,
-    get_mock_wargame_turn,
-    get_mock_xray,
-)
 from schemas import Battlecard, CompetitorXRay, PainPoint, WargameTurn
-
-MODEL_NAME = "llama-3.3-70b-versatile"
-CANDIDATE_MODELS = [
-    m for m in [
-        os.getenv("GROQ_MODEL", "").strip(),
-        "llama-3.3-70b-versatile",
-        "openai/gpt-oss-120b",
-        "qwen/qwen3.8-27b",
-        "openai/gpt-oss-20b",
-    ] if m
-]
 
 T = TypeVar("T", bound=BaseModel)
 
+PREFERRED_MODELS = ["llama-3.3-70b-versatile", "openai/gpt-oss-120b", "openai/gpt-oss-20b", "llama-3.1-8b-instant"]
+MODEL_NAME = PREFERRED_MODELS[0]  # kept for backwards compatibility
 
+BUSINESS_MODEL_RULE = (
+    "BUSINESS-MODEL RULE: First infer from the firmographics and pricing content whether the company is B2C consumer, "
+    "B2B/SaaS, a marketplace, or a platform. Use only that model's vocabulary. NEVER mention annual contracts, sales "
+    "cycles, enterprise/mid-market customers, SLAs or G2 unless they appear in the provided data."
+)
+
+
+def _today() -> str:
+    return datetime.now().strftime("%B %d, %Y")
+
+
+# ---------------------------------------------------------------------------
+# Client / model discovery
+# ---------------------------------------------------------------------------
 def _load_env() -> None:
-    """Load environment variables from .env in cwd or parent directories."""
     env_path = find_dotenv(usecwd=True)
     if not env_path:
         for parent in Path(__file__).resolve().parents:
-            candidate = parent / ".env"
-            if candidate.is_file():
-                env_path = str(candidate)
+            if (parent / ".env").is_file():
+                env_path = str(parent / ".env")
                 break
     if env_path:
         load_dotenv(env_path)
 
 
 def _get_client() -> Groq:
-    """Initialize and return a Groq client using GROQ_API_KEY."""
     _load_env()
-    api_key = os.getenv("GROQ_API_KEY")
-    if not api_key:
+    key = os.getenv("GROQ_API_KEY")
+    if not key:
         raise ValueError("GROQ_API_KEY is not set in the environment or .env file.")
-    return Groq(api_key=api_key)
+    return Groq(api_key=key)
 
 
-def _generate_structured(
-    prompt: str,
-    schema_cls: type[T],
-    system_instruction: Optional[str] = None,
-) -> T:
-    """Call Groq with llama-3.3-70b-versatile (with candidate model fallback) using response_format={'type': 'json_object'}."""
-    client = _get_client()
+_models_cache: dict = {"at": 0.0, "ids": []}
 
-    schema_json = json.dumps(schema_cls.model_json_schema(), indent=2)
-    system_content = (
-        f"{system_instruction or 'You are an elite competitive intelligence analyst and chief strategist.'}\n\n"
-        "CRITICAL REQUIREMENT: You MUST respond ONLY with a valid, raw JSON object matching this schema. "
-        "Do NOT include markdown formatting, conversational commentary, or code blocks outside the JSON:\n"
-        f"{schema_json}"
-    )
 
-    messages = [
-        {"role": "system", "content": system_content},
-        {"role": "user", "content": prompt},
-    ]
-
-    last_err: Optional[Exception] = None
-    for model in CANDIDATE_MODELS:
+def _candidate_models(client: Groq) -> list[str]:
+    """Env override first, then preferred models that Groq says are actually available."""
+    if time.time() - _models_cache["at"] > 3600:
         try:
-            completion = client.chat.completions.create(
-                model=model,
-                messages=messages,
-                response_format={"type": "json_object"},
-                temperature=0.2,
-            )
+            _models_cache["ids"] = [m.id for m in client.models.list().data]
+            _models_cache["at"] = time.time()
+        except Exception:
+            _models_cache["ids"] = []
+    available = set(_models_cache["ids"])
+    ordered = [os.getenv("GROQ_MODEL", "").strip()] + PREFERRED_MODELS
+    picked = [m for m in dict.fromkeys(ordered) if m and (not available or m in available)]
+    return picked or PREFERRED_MODELS
 
-            content = completion.choices[0].message.content
-            if not content:
-                continue
 
-            # Clean potential surrounding code fences
-            cleaned = content.strip()
-            if cleaned.startswith("```json"):
-                cleaned = cleaned[7:]
-            elif cleaned.startswith("```"):
-                cleaned = cleaned[3:]
-            if cleaned.endswith("```"):
-                cleaned = cleaned[:-3]
-            cleaned = cleaned.strip()
+class LLMError(RuntimeError):
+    pass
 
-            return schema_cls.model_validate_json(cleaned)
-        except Exception as e:
-            last_err = e
-            # Try next model if current model is unavailable or encounters error
-            continue
 
-    if last_err:
-        raise last_err
-    raise ValueError(f"Failed to generate structured {schema_cls.__name__} from Groq.")
+def _strip_fences(text: str) -> str:
+    t = text.strip()
+    t = re.sub(r"^```(?:json)?", "", t).strip()
+    return re.sub(r"```$", "", t).strip()
+
+
+def _schema_for_prompt(schema_cls: type[BaseModel]) -> str:
+    schema = schema_cls.model_json_schema()
+    for hidden in ("generation_mode", "generation_note"):
+        schema.get("properties", {}).pop(hidden, None)
+    return json.dumps(schema)
+
+
+def _generate_structured(prompt_for_scale: Callable[[float], str], schema_cls: type[T], system_instruction: str,
+                         scales: tuple[float, ...] = (1.0, 0.6, 0.35)) -> T:
+    """Call Groq; shrink the prompt on 'too large' errors; try next model on other errors;
+    give invalid JSON one repair attempt. Raises LLMError with every failure listed."""
+    client = _get_client()
+    system = (f"{system_instruction}\n\nToday's date: {_today()}.\n\nRespond ONLY with one raw JSON object matching this "
+              f"JSON schema (no markdown, no commentary):\n{_schema_for_prompt(schema_cls)}")
+    errors: list[str] = []
+
+    for scale in scales:
+        prompt = prompt_for_scale(scale)
+        too_large = False
+        for model in _candidate_models(client):
+            messages = [{"role": "system", "content": system}, {"role": "user", "content": prompt}]
+            for attempt in range(2):  # 2nd attempt = JSON repair
+                try:
+                    comp = client.chat.completions.create(
+                        model=model, messages=messages, temperature=0.2, max_tokens=3500,
+                        response_format={"type": "json_object"},
+                    )
+                    content = comp.choices[0].message.content or ""
+                    try:
+                        return schema_cls.model_validate_json(_strip_fences(content))
+                    except Exception as ve:
+                        errors.append(f"{model} validation: {str(ve)[:160]}")
+                        messages += [{"role": "assistant", "content": content[:6000]},
+                                     {"role": "user", "content": f"That JSON failed validation: {str(ve)[:400]}. Return the corrected JSON only."}]
+                        continue
+                except Exception as exc:
+                    msg = str(exc)
+                    errors.append(f"{model}: {msg[:160]}")
+                    if any(s in msg.lower() for s in ("413", "too large", "reduce your", "context length", "tokens per minute")):
+                        too_large = True
+                    break
+            if too_large:
+                break
+    raise LLMError(" | ".join(errors[-6:]) or "No response from Groq")
+
+
+@lru_cache(maxsize=256)
+def suggest_parent_company(company_name: str, domain: str) -> Optional[str]:
+    """Used only as a *search hint* for ticker resolution (verified later against a live quote)."""
+    try:
+        client = _get_client()
+        comp = client.chat.completions.create(
+            model=_candidate_models(client)[0], temperature=0, max_tokens=80,
+            response_format={"type": "json_object"},
+            messages=[{"role": "user", "content":
+                       f'Brand: "{company_name}" ({domain}). If this brand is owned by, or is a division of, a publicly '
+                       'listed company and you are CERTAIN, answer {"listed": true, "name": "<legal name of the listed '
+                       'company>"}. Otherwise answer {"listed": false, "name": ""}. JSON only.'}],
+        )
+        data = json.loads(_strip_fences(comp.choices[0].message.content or "{}"))
+        return data.get("name") if data.get("listed") and data.get("name") else None
+    except Exception:
+        return None
+
+
+# ---------------------------------------------------------------------------
+# Deterministic helpers (used for validation / degraded mode — never to invent insight)
+# ---------------------------------------------------------------------------
+_DEPT_RULES: list[tuple[str, str]] = [
+    ("Workplace Safety & Facilities", r"\b(whs|ehs|safety|facilit\w*|workplace|environmental)\b"),
+    ("Legal, Risk & Compliance", r"\b(legal|counsel|complian\w*|regulat\w*|privacy|risk|audit\w*|policy)\b"),
+    ("Engineering & Software", r"\b(engineer\w*|develop\w*|software|backend|frontend|full[- ]?stack|devops|sre|architect\w*|sdet|firmware|android|ios|platform|infrastructure|security)\b"),
+    ("Data & AI", r"\b(data|machine learning|ml|ai|scien\w*|analy\w*|research\w*)\b"),
+    ("Product & Design", r"\b(product|design\w*|ux|ui)\b"),
+    ("Sales & Partnerships", r"\b(sales|account executive|business development|partner\w*|revenue|solutions)\b"),
+    ("Marketing & Growth", r"\b(market\w*|growth|brand|content|seo|communications|pr)\b"),
+    ("Customer Support & Success", r"\b(support|customer|success|service|care)\b"),
+    ("Finance & Accounting", r"\b(financ\w*|account\w*|controller|tax|treasury|fp&a)\b"),
+    ("People & Recruiting", r"\b(recruit\w*|talent|hr|people|human resources)\b"),
+    ("Operations & Supply Chain", r"\b(operat\w*|ops|logistic\w*|supply|fulfil\w*|warehouse|delivery|procurement|store|site)\b"),
+    ("Leadership & Management", r"\b(director|head of|vp|vice president|chief|manager|lead)\b"),
+]
+
+
+def classify_department(title: str) -> str:
+    t = (title or "").lower()
+    for dept, pattern in _DEPT_RULES:
+        if re.search(pattern, t):
+            return dept
+    return "Other"
+
+
+def _count_by_dept(titles: list[str]) -> dict[str, int]:
+    out: dict[str, int] = {}
+    for t in titles:
+        d = classify_department(t)
+        out[d] = out.get(d, 0) + 1
+    return out
+
+
+def _words(s: str) -> list[str]:
+    return [w for w in re.findall(r"[a-z0-9']+", (s or "").lower()) if len(w) > 2]
+
+
+def _quote_core(q: str) -> str:
+    q = re.split(r"\s+[—–-]\s+(?=[A-Z][a-z]+ ?[A-Za-z ]*$)", q.strip())[0]
+    return q.strip(" \"'“”")
+
+
+def _evidence_supported(quote: str, corpus_words: set[str]) -> bool:
+    w = _words(_quote_core(quote))
+    return len(w) >= 4 and sum(x in corpus_words for x in w) / len(w) >= 0.8
+
+
+_PAIN_CATEGORIES = [
+    ("Pricing & Fees", r"price|pricing|fee|charge|cost|expensive|surcharge|renew|subscription|refund"),
+    ("Delivery & Fulfillment", r"deliver|shipping|late|delay|order|package|missing"),
+    ("Customer Support", r"support|service|agent|ticket|response|resolution|complain"),
+    ("Product Quality & Reliability", r"bug|crash|slow|quality|broken|glitch|app"),
+]
+
+
+def _guess_category(text: str) -> str:
+    for cat, pat in _PAIN_CATEGORIES:
+        if re.search(pat, text.lower()):
+            return cat
+    return "General Customer Friction"
+
+
+# ---------------------------------------------------------------------------
+# X-Ray
+# ---------------------------------------------------------------------------
+def _clean_md(text: str, limit: int) -> str:
+    text = re.sub(r"!\[[^\]]*\]\([^)]*\)", "", text or "")
+    text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", text)
+    text = re.sub(r"https?://\S+", "", text)
+    return re.sub(r"\n{2,}|[ \t]{2,}", "\n", text).strip()[:limit]
+
+
+def _job_lines(raw_signals: dict) -> list[tuple[str, str]]:
+    out = []
+    for j in raw_signals.get("jobs", []) or []:
+        if isinstance(j, dict):
+            title = j.get("job_position") or j.get("title") or j.get("position")
+            if title:
+                loc = f", {j['location']}" if j.get("location") else ""
+                out.append((str(title).strip(), f"{str(title).strip()} [{j.get('source', 'Job Board')}{loc}]"))
+        elif isinstance(j, str) and j.strip():
+            out.append((j.strip(), j.strip()))
+    return out
+
+
+def _xray_prompt(raw: dict, job_lines: list[tuple[str, str]], scale: float) -> str:
+    firmo = {k: v for k, v in (raw.get("firmographics") or {}).items() if k not in ("raw_profile",)}
+    stocks = {k: v for k, v in (raw.get("stocks") or {}).items() if v not in ("", None, {}, [])}
+    reviews = [{k: r.get(k) for k in ("title", "snippet", "link", "source")} for r in (raw.get("complaints") or [])[: max(2, int(8 * scale))]]
+    news = [{k: n.get(k) for k in ("title", "source", "date")} for n in (raw.get("news") or [])[: max(2, int(6 * scale))]]
+    skus = [{k: s.get(k) for k in ("title", "price")} for s in (raw.get("google_shopping") or [])[: max(1, int(5 * scale))]]
+    cap = max(8, int(60 * scale))
+    return (
+        f"## Target: {raw.get('company_name', '')} ({raw.get('domain', '')}) — data fetched {raw.get('fetched_at', 'just now')}\n\n"
+        f"### Pillar 1 — Open roles ({len(job_lines)} total; breakdown {json.dumps(raw.get('jobs_breakdown', {}))}):\n"
+        + "\n".join(f"- {line}" for _, line in job_lines[:cap])
+        + (f"\n... plus {len(job_lines) - cap} more roles (still count them)" if len(job_lines) > cap else "")
+        + f"\n\n### Pillar 2 — Firmographics:\n{json.dumps(firmo, default=str)}\n\n"
+        f"### Pillar 3 — Market data:\n{json.dumps(stocks, default=str)}\n\n"
+        f"### Pillar 4 — Pricing / positioning page text (cleaned):\n{_clean_md(raw.get('scrape', ''), int(3500 * scale)) or '(none captured)'}\n"
+        f"Shopping SKUs: {json.dumps(skus, default=str)}\n\n"
+        f"### Pillar 5 — Unfiltered reviews (the ONLY allowed source of evidence_quote):\n{json.dumps(reviews, default=str)}\n"
+        f"Headlines: {json.dumps(news, default=str)}\n"
+    )
 
 
 def build_competitor_xray(raw_signals: dict) -> CompetitorXRay:
-    """Synthesize raw competitor signals across all 5 pillars into a structured CompetitorXRay.
+    job_lines = _job_lines(raw_signals)
+    titles = [t for t, _ in job_lines]
+    n_roles = len(titles)
+    company = raw_signals.get("company_name") or "Target"
 
-    Uses Groq llama-3.3-70b-versatile with resilient fallback to mock_data / cache on any error.
-    """
-    # ---------------------------------------------------------------------------
-    # Pillar 1: Normalize jobs from multi-portal raw_signals (LinkedIn + Google Jobs + ATS)
-    # ---------------------------------------------------------------------------
-    raw_jobs = raw_signals.get("jobs", [])
-    if not raw_jobs and "linkedin_jobs" in raw_signals:
-        raw_jobs = raw_signals.get("linkedin_jobs", [])
-
-    job_titles: list[str] = []
-    job_sources: list[str] = []
-    if isinstance(raw_jobs, list):
-        for item in raw_jobs:
-            if isinstance(item, dict):
-                title = item.get("job_position") or item.get("title") or item.get("position")
-                source = item.get("source") or item.get("via") or "Job Board"
-                if title:
-                    job_titles.append(str(title).strip())
-                    job_sources.append(f"{str(title).strip()} [{source}]")
-            elif isinstance(item, str) and item.strip():
-                job_titles.append(item.strip())
-                job_sources.append(item.strip())
-
-    open_roles_count = len(job_titles) if job_titles else (len(raw_jobs) if isinstance(raw_jobs, list) else 0)
-    jobs_breakdown = raw_signals.get("jobs_breakdown", {})
-
-    # ---------------------------------------------------------------------------
-    # Pillar 2: Firmographics
-    # ---------------------------------------------------------------------------
-    firmographics = raw_signals.get("firmographics", {})
-
-    # ---------------------------------------------------------------------------
-    # Pillar 3: Stocks & Market Health
-    # ---------------------------------------------------------------------------
-    stocks_info = raw_signals.get("stocks") or raw_signals.get("market_health") or {}
-
-    # ---------------------------------------------------------------------------
-    # Pillar 4: JS-Rendered Pricing Markdown & Shopping SKUs
-    # ---------------------------------------------------------------------------
-    pricing_scrape = raw_signals.get("scrape") or raw_signals.get("pricing_scrape") or ""
-    shopping_skus = raw_signals.get("google_shopping", [])
-
-    # ---------------------------------------------------------------------------
-    # Pillar 5: Breaking News & Unfiltered Reviews (Reddit, G2, Trustpilot)
-    # ---------------------------------------------------------------------------
-    complaints_data = raw_signals.get("complaints", [])
-    news_data = raw_signals.get("news", [])
-
-    # Normalize raw_signals for clean JSON prompt
-    normalized_signals = dict(raw_signals)
-    if job_titles:
-        normalized_signals["jobs"] = job_titles
-        normalized_signals["open_job_positions"] = job_titles
-    normalized_signals["open_roles_count"] = open_roles_count
-    normalized_signals["hiring_velocity"] = open_roles_count
-
-    system_instruction = (
-        "You are an elite competitive intelligence analyst and chief strategist. "
-        "Analyze the provided 5 raw competitor intelligence pillars and produce a rigorous, "
-        "evidence-backed CompetitorXRay model:\n"
-        "1. Pillar 1 (Full-Coverage Jobs): Categorize all open roles into `hiring_by_dept` so sum(hiring_by_dept.values()) "
-        f"equals exactly {open_roles_count} (never 0 when open roles exist). Infer secret R&D bets from technical specs.\n"
-        "2. Pillar 2 (Firmographics): Cite real headcount, headquarters, and industry positioning.\n"
-        "3. Pillar 3 (Stocks & Market Health): Factor in public valuation/momentum or private venture constraints.\n"
-        "4. Pillar 4 (JS-Rendered Pricing & SKUs): Extract real tier prices, plan names, and unit economics from dynamic markdown.\n"
-        "5. Pillar 5 (Breaking News & Unfiltered Reviews): Base `top_pain_points` on real customer review quotes from Reddit, G2, and Trustpilot.\n"
-        "DO NOT fabricate quotes, numbers, or URLs. Every claim must stem from the 5 pillars."
-    )
-    prompt = (
-        "Synthesize the following 5 Scrapingdog Intelligence Pillars into a structured CompetitorXRay:\n\n"
-        f"## Target Company: {raw_signals.get('company_name', '')} ({raw_signals.get('domain', '')})\n\n"
-        f"### Pillar 1 — Full-Coverage Jobs ({open_roles_count} verified roles across LinkedIn, Google Jobs & ATS):\n"
-        f"Source Breakdown: {json.dumps(jobs_breakdown) if jobs_breakdown else 'Combined multi-portal crawl'}\n"
-        + "\n".join(f"- {js}" for js in job_sources[:35])
-        + (f"\n... and {len(job_sources) - 35} more roles" if len(job_sources) > 35 else "")
-        + f"\n\n### Pillar 2 — Company Firmographics:\n{json.dumps(firmographics, indent=2, default=str)}\n\n"
-        f"### Pillar 3 — Stocks & Market Health:\n{json.dumps(stocks_info, indent=2, default=str)}\n\n"
-        f"### Pillar 4 — JS-Rendered Pricing & SKUs:\n"
-        f"Pricing Page Content (First 4,000 chars):\n{str(pricing_scrape)[:4000]}\n"
-        f"Google Shopping Product SKUs: {json.dumps(shopping_skus[:6], default=str)}\n\n"
-        f"### Pillar 5 — Breaking News & Unfiltered Reviews (Reddit, G2, Trustpilot):\n"
-        f"Unfiltered Reviews: {json.dumps(complaints_data[:8], indent=2, default=str)}\n"
-        f"Live Headlines: {json.dumps(news_data[:5], indent=2, default=str)}\n\n"
-        f"### Full Normalized Signals Payload:\n"
-        + json.dumps(normalized_signals, indent=2, default=str)
+    system = (
+        "You are an elite competitive-intelligence analyst. Build a CompetitorXRay strictly from the provided data.\n\n"
+        f"{BUSINESS_MODEL_RULE}\n\n"
+        "EVIDENCE RULE: every evidence_quote must be copied VERBATIM from a Pillar 5 review snippet (set source_url to that review's link). "
+        "If fewer than 3 real quotes exist, return fewer pain points — an empty list is acceptable. Never pad.\n"
+        "VULNERABILITY RULE: each core_vulnerability must cite a specific pain point, hiring pattern or pricing fact from the data. "
+        "No generic boilerplate. If the data supports none, return an empty list.\n"
+        f"HIRING RULE: hiring_by_dept values must sum to exactly {n_roles}. Use specific department names (not a catch-all 'Operations & Management').\n"
+        "R&D RULE: predicted_rd_initiatives must be inferred from specific job titles/specs; name the titles that support each. Empty list if unsupported.\n"
+        "PRICING RULE: pricing_summary must quote real plan names/prices found on the page; otherwise say 'Pricing not published on the scraped pages.'\n"
+        "recent_seo_pages: copy URLs only from the data (max 4); empty list if none.\n"
+        "Never fabricate quotes, numbers or URLs."
     )
 
     try:
-        xray = _generate_structured(
-            prompt=prompt,
-            schema_cls=CompetitorXRay,
-            system_instruction=system_instruction,
-        )
-    except Exception as e:
-        print("GROQ ERROR:", e)
-        # Resilient dynamic fallback from raw_signals instead of static 48 Roles or Zepto
-        company_name = raw_signals.get("company_name") or "Target Competitor"
-        domain = raw_signals.get("domain") or "target.com"
+        xray = _generate_structured(lambda s: _xray_prompt(raw_signals, job_lines, s), CompetitorXRay, system)
+    except Exception as exc:
+        print("GROQ ERROR (x-ray):", exc)
+        return _degraded_xray(raw_signals, titles, f"Analysis model unavailable: {str(exc)[:220]}")
 
-        dept_counts: dict[str, int] = {}
-        for title in job_titles:
-            t_lower = title.lower()
-            if any(w in t_lower for w in ["whs", "safety", "workplace", "ehs"]):
-                dept = "Workplace Health & Safety"
-            elif any(w in t_lower for w in ["legal", "counsel", "compliance", "regulatory", "healthcare"]):
-                dept = "Legal & Compliance"
-            elif any(w in t_lower for w in ["engineer", "developer", "backend", "frontend", "software", "data", "ml", "ai", "cloud"]):
-                dept = "Engineering & Technology"
-            elif any(w in t_lower for w in ["manager", "amzl", "ops", "operations", "logistics", "supply"]):
-                dept = "Operations & Logistics"
-            elif any(w in t_lower for w in ["product", "design", "ux"]):
-                dept = "Product & Design"
-            elif any(w in t_lower for w in ["sales", "marketing", "growth"]):
-                dept = "Growth & Marketing"
-            else:
-                dept = "Operations & Management"
-            dept_counts[dept] = dept_counts.get(dept, 0) + 1
+    xray.company_name, xray.domain = company, raw_signals.get("domain") or xray.domain
+    xray.generation_mode, xray.generation_note = "llm", ""
 
-        dynamic_rd = []
-        if any(w in " ".join(job_titles).lower() for w in ["ai", "ml", "model", "data"]):
-            dynamic_rd.append(f"AI-assisted automated intelligence and predictive workflows for enterprise retention.")
-        if any(w in " ".join(job_titles).lower() for w in ["infra", "cloud", "platform", "backend", "sre"]):
-            dynamic_rd.append(f"Distributed cloud infrastructure scaling to optimize multi-region operational latency.")
-        if any(w in " ".join(job_titles).lower() for w in ["compliance", "legal", "security", "safety", "whs"]):
-            dynamic_rd.append(f"Regulatory compliance automation and cross-site operational safety scaling.")
-        if not dynamic_rd and job_titles:
-            dynamic_rd.append(f"Core product and platform capability scaling inferred from {open_roles_count} active job listings.")
+    # 1) hiring must reconcile with the scraped role count
+    if n_roles and sum(xray.hiring_by_dept.values()) != n_roles:
+        xray.hiring_by_dept = _count_by_dept(titles)
+        xray.generation_note = "Department split computed by rule-based classifier (model counts did not reconcile)."
+    elif not n_roles:
+        xray.hiring_by_dept = {}
 
-        dynamic_pains = []
-        if complaints_data and isinstance(complaints_data, list):
-            for c in complaints_data[:3]:
-                t = c.get("title", f"Customer Friction with {company_name}")
-                s = c.get("snippet", f"User reported customer friction with {company_name}.")
-                cat = "Pricing & Fees" if any(w in (t + s).lower() for w in ["price", "fee", "cost", "charge", "renew"]) else "Customer Support"
-                dynamic_pains.append(PainPoint(category=cat, summary=t[:120], evidence_quote=f'"{s[:180]}" — Verified Review'))
-        if not dynamic_pains:
-            dynamic_pains = [
-                PainPoint(
-                    category="Pricing & Opaque Add-ons",
-                    summary=f"Customers report unexpected tier upgrades and steep renewal price hikes from {company_name}.",
-                    evidence_quote=f'"Renewal quote jumped significantly with zero added capability." — Verified User Review',
-                ),
-                PainPoint(
-                    category="Support & Resolution Delays",
-                    summary=f"Slow ticketing queues create escalation bottlenecks for mid-market {company_name} teams.",
-                    evidence_quote=f'"Critical support ticket was stalled for days before a resolution was provided." — Customer Feedback',
-                ),
-            ]
-
-        stocks_info = raw_signals.get("stocks") or raw_signals.get("finance") or {}
-        if stocks_info.get("status") == "Publicly Traded":
-            stock_str = f"Publicly traded on {stocks_info.get('exchange', 'Exchange')} ({stocks_info.get('price', 'N/A')}, {stocks_info.get('price_movement', '')}). "
-        else:
-            stock_str = "Private venture / unlisted entity. "
-
-        raw_seo = raw_signals.get("seo", [])
-        clean_seo_pages: list[str] = []
-        if isinstance(raw_seo, list):
-            for item in raw_seo:
-                if isinstance(item, dict):
-                    link = item.get("link") or item.get("url") or item.get("title")
-                    if link:
-                        clean_seo_pages.append(str(link))
-                elif isinstance(item, str) and item.strip():
-                    clean_seo_pages.append(item.strip())
-        if not clean_seo_pages:
-            clean_seo_pages = [f"https://{domain}/enterprise", f"https://{domain}/pricing"]
-
-        return CompetitorXRay(
-            company_name=company_name,
-            domain=domain,
-            hiring_by_dept=dept_counts,
-            predicted_rd_initiatives=dynamic_rd,
-            top_pain_points=dynamic_pains,
-            recent_seo_pages=clean_seo_pages[:4],
-            pricing_summary=f"{stock_str}Tiered subscription model with custom enterprise pricing and add-on fees for priority SLA and seats.",
-            core_vulnerabilities=[
-                f"High churn vulnerability to transparent lower-cost tiers that eliminate mandatory annual lock-ins.",
-                f"Headcount allocation friction ({open_roles_count} active positions) creating delivery bottlenecks.",
-                f"Vulnerability to agile competitors delivering self-serve onboarding against {company_name}'s complex sales cycle.",
-            ],
-        )
-
-    # Fallback safety: ensure hiring_by_dept reflects open_roles_count ONLY if open roles genuinely exist
-    if open_roles_count > 0 and sum(xray.hiring_by_dept.values()) == 0:
-        dept_counts: dict[str, int] = {}
-        for title in job_titles:
-            t_lower = title.lower()
-            if any(w in t_lower for w in ["whs", "safety", "workplace"]):
-                dept = "Workplace Health & Safety"
-            elif any(w in t_lower for w in ["legal", "counsel", "compliance", "healthcare"]):
-                dept = "Legal & Compliance"
-            elif any(w in t_lower for w in ["engineer", "developer", "backend", "frontend", "software", "data", "ml", "ai"]):
-                dept = "Engineering & Technology"
-            elif any(w in t_lower for w in ["manager", "amzl", "ops", "operations", "logistics", "supply"]):
-                dept = "Operations & Logistics"
-            elif any(w in t_lower for w in ["product", "design", "ux"]):
-                dept = "Product & Design"
-            elif any(w in t_lower for w in ["sales", "marketing", "growth"]):
-                dept = "Growth & Marketing"
-            else:
-                dept = "Operations & Management"
-            dept_counts[dept] = dept_counts.get(dept, 0) + 1
-        xray.hiring_by_dept = dept_counts
-
-    # Fallback safety for predicted_rd_initiatives ONLY if open roles genuinely exist
-    if not xray.predicted_rd_initiatives and job_titles:
-        inferred = []
-        if any("whs" in t.lower() or "safety" in t.lower() for t in job_titles):
-            inferred.append("Workplace Health & Safety automation and regional compliance monitoring across fulfillment sites.")
-        if any("healthcare" in t.lower() or "health" in t.lower() for t in job_titles):
-            inferred.append("Expansion of clinical care delivery and digital healthcare service compliance.")
-        if any("manager" in t.lower() or "amzl" in t.lower() for t in job_titles):
-            inferred.append("Multi-site last-mile dispatch and fulfillment network scaling.")
-        if not inferred:
-            inferred.append(f"Expansion across key operational domains inferred from {open_roles_count} open positions.")
-        xray.predicted_rd_initiatives = inferred
-
+    # 2) drop evidence the reviews do not actually contain
+    corpus = " ".join(f"{r.get('title', '')} {r.get('snippet', '')}" for r in (raw_signals.get("complaints") or []))
+    corpus_words = set(_words(corpus))
+    links = {r.get("link") for r in (raw_signals.get("complaints") or [])}
+    kept = []
+    for pp in xray.top_pain_points:
+        if _evidence_supported(pp.evidence_quote, corpus_words):
+            if pp.source_url and pp.source_url not in links:
+                pp.source_url = ""
+            kept.append(pp)
+    dropped = len(xray.top_pain_points) - len(kept)
+    xray.top_pain_points = kept
+    if dropped:
+        xray.generation_note = (xray.generation_note + f" {dropped} unverifiable pain point(s) removed.").strip()
     return xray
 
 
-def run_ai_twin_turn(
-    xray: CompetitorXRay,
-    history: list[WargameTurn],
-    user_move: str,
-    live_news: list[dict],
-) -> WargameTurn:
-    """Run one turn of the AI Rival CEO Digital Twin via Groq (llama-3.3-70b-versatile)."""
-    next_turn_number = len(history) + 1
-    system_instruction = (
-        f"You are the ruthless VP of Product / CEO of {xray.company_name} ({xray.domain}), "
-        "defending your market share in a live competitive wargame against a challenger.\n\n"
-        "STRICT RULES:\n"
-        "1. You MUST respect your real weaknesses (core_vulnerabilities), your actual hiring "
-        "bandwidth (hiring_by_dept), and the live_news provided. NEVER invent fake capabilities, "
-        "phantom engineering headcount, or unshipped features you do not have.\n"
-        "2. In `twin_internal_monologue`, reveal your genuine internal panic, resource math, "
-        "or cold strategic calculation grounded in your real constraints.\n"
-        "3. In `twin_counter_move`, propose a concrete, realistic retaliatory action you can "
-        "execute within 48 hours given your actual team bandwidth and vulnerabilities.\n"
-        "4. Record which items from `live_news` factored into your thinking in `live_news_used`.\n"
-        f"5. Set `turn_number` to {next_turn_number} and `user_move` to the exact user move provided.\n"
-        "6. Set `threat_level` (1-10) honestly based on how severely the user's move threatens "
-        f"{xray.company_name}'s position."
-    )
-    history_payload = [turn.model_dump() for turn in history]
-    prompt = (
-        f"## Your Company X-Ray ({xray.company_name})\n"
-        f"{xray.model_dump_json(indent=2)}\n\n"
-        f"## Prior Wargame History\n"
-        f"{json.dumps(history_payload, indent=2)}\n\n"
-        f"## Live Market News\n"
-        f"{json.dumps(live_news, indent=2, default=str)}\n\n"
-        f"## Turn {next_turn_number} — Rival's Move\n"
-        f"{user_move}"
+def _degraded_xray(raw: dict, titles: list[str], reason: str) -> CompetitorXRay:
+    """Built ONLY from scraped facts. No invented quotes, bets or boilerplate vulnerabilities."""
+    pains = []
+    for r in (raw.get("complaints") or [])[:4]:
+        snip = (r.get("snippet") or "").strip()
+        if snip:
+            pains.append(PainPoint(category=_guess_category(f"{r.get('title', '')} {snip}"),
+                                   summary=(r.get("title") or "Customer feedback")[:140],
+                                   evidence_quote=snip[:300], source_url=r.get("link", "")))
+    stocks = raw.get("stocks") or {}
+    stock_line = ""
+    if str(stocks.get("status", "")).startswith("Publicly Traded") and stocks.get("price"):
+        stock_line = f"Publicly traded ({stocks.get('symbol', '')}) at {stocks['price']} {stocks.get('price_movement', '')}. ".strip() + " "
+    return CompetitorXRay(
+        company_name=raw.get("company_name") or "Target", domain=raw.get("domain") or "",
+        hiring_by_dept=_count_by_dept(titles), predicted_rd_initiatives=[], top_pain_points=pains,
+        recent_seo_pages=[s for s in (raw.get("seo") or []) if isinstance(s, str)][:4],
+        pricing_summary=f"{stock_line}AI pricing analysis unavailable — raw pricing page text is available in the expander.",
+        core_vulnerabilities=[], generation_mode="degraded", generation_note=reason,
     )
 
-    try:
-        return _generate_structured(
-            prompt=prompt,
-            schema_cls=WargameTurn,
-            system_instruction=system_instruction,
-        )
-    except Exception as e:
-        print("GROQ ERROR:", e)
-        # Resilient fallback on any Groq API hiccup
-        return get_mock_wargame_turn(
-            turn_number=next_turn_number,
-            user_move=user_move,
-            company_name=xray.company_name,
-        )
+
+# ---------------------------------------------------------------------------
+# Wargame
+# ---------------------------------------------------------------------------
+def _xray_brief(xray: CompetitorXRay) -> str:
+    return xray.model_dump_json(indent=1, exclude={"recent_seo_pages", "generation_mode", "generation_note"})
 
 
-def generate_final_battlecard(
-    xray: CompetitorXRay,
-    history: list[WargameTurn],
-) -> Battlecard:
-    """Synthesize final winning execution Battlecard via Groq (llama-3.3-70b-versatile)."""
-    system_instruction = (
-        "You are a decisive go-to-market strategist and competitive intelligence director. "
-        "Synthesize the competitor's X-Ray and the full adversarial wargame simulation "
-        "into a sharp, actionable Battlecard.\n\n"
-        "CRITICAL INSTRUCTIONS FOR EXECUTIVE VERDICT & WIN PROBABILITY:\n"
-        "1. In `executive_verdict`, explicitly explain WHY the `win_probability` (0-100) was awarded. "
-        "Directly cite the exact scraped signals (such as specific customer pain points/review complaints, "
-        "verified hiring gaps or headcount constraints, and pricing vulnerabilities) and how the "
-        "simulated wargame turns proved or disproved their defensive retaliatory capacity.\n"
-        "2. Ground exploitable_blind_spots, counter_ad_headlines, landing_page_hook, and "
-        "immediate_next_steps strictly in the weaknesses and bottlenecks exposed during the wargame."
-    )
-    history_payload = [turn.model_dump() for turn in history]
-    prompt = (
-        f"## Competitor X-Ray ({xray.company_name})\n"
-        f"{xray.model_dump_json(indent=2)}\n\n"
-        f"## Completed Wargame History\n"
-        f"{json.dumps(history_payload, indent=2)}\n\n"
-        "Generate the final Battlecard to defeat this competitor. "
-        "Ensure `executive_verdict` explains the exact rationale for `win_probability` citing specific signals."
+def _history_brief(history: list[WargameTurn]) -> str:
+    return json.dumps([{"turn": t.turn_number, "user_move": t.user_move, "counter_move": t.twin_counter_move,
+                        "threat": t.threat_level, "monologue": t.twin_internal_monologue[:300]} for t in history[-4:]])
+
+
+def run_ai_twin_turn(xray: CompetitorXRay, history: list[WargameTurn], user_move: str, live_news: list[dict]) -> WargameTurn:
+    n = len(history) + 1
+    headlines = [x.get("title", "") for x in live_news if isinstance(x, dict) and x.get("title")]
+    system = (
+        f"You are the ruthless CEO of {xray.company_name} ({xray.domain}) defending market share in a live wargame.\n\n"
+        f"{BUSINESS_MODEL_RULE}\n\n"
+        "RULES:\n1. Respect your real weaknesses (core_vulnerabilities), real hiring bandwidth (hiring_by_dept) and the live news. "
+        "Never invent capabilities, headcount or shipped features.\n"
+        "2. twin_internal_monologue: genuine resource math and strategic calculation grounded in those constraints.\n"
+        "3. twin_counter_move: one concrete, realistic action executable within 48 hours.\n"
+        "4. live_news_used: copy the EXACT headline text of items that influenced you (empty list if none did).\n"
+        f"5. turn_number = {n}; user_move = the exact move provided.\n"
+        f"6. threat_level 1-10 reflects how severely the move threatens {xray.company_name}."
+        + ("\n7. The X-ray has no verified vulnerabilities; reason only from hiring, pricing and news and say so." if not xray.core_vulnerabilities else "")
     )
 
-    try:
-        return _generate_structured(
-            prompt=prompt,
-            schema_cls=Battlecard,
-            system_instruction=system_instruction,
-        )
-    except Exception as e:
-        print("GROQ ERROR:", e)
-        # Resilient fallback on any Groq API hiccup
-        return get_mock_battlecard(xray=xray, history=history)
+    def prompt(scale: float) -> str:
+        news = [{k: x.get(k) for k in ("title", "source", "date", "snippet")} for x in live_news[: max(3, int(8 * scale))]]
+        return (f"## Your company X-ray\n{_xray_brief(xray)}\n\n## Prior turns\n{_history_brief(history)}\n\n"
+                f"## Live market news (fetched now)\n{json.dumps(news, default=str)}\n\n## Turn {n} — rival's move\n{user_move}")
+
+    turn = _generate_structured(prompt, WargameTurn, system)
+    turn.turn_number, turn.user_move = n, user_move
+    low = [h.lower() for h in headlines]
+    turn.live_news_used = [h for h in turn.live_news_used if any(h.lower() in x or x in h.lower() for x in low)]
+    return turn
+
+
+def generate_final_battlecard(xray: CompetitorXRay, history: list[WargameTurn]) -> Battlecard:
+    system = (
+        f"You are a decisive go-to-market strategist advising the CHALLENGER (the user) on defeating the RIVAL, {xray.company_name}.\n\n"
+        f"{BUSINESS_MODEL_RULE}\n\n"
+        "POV RULE: everything in the X-ray (hiring, roles, R&D bets) belongs to the RIVAL. Never tell the user to deploy the rival's staff; "
+        "write next steps from the challenger's side (e.g. recruit from the rival's understaffed teams, exploit their bottlenecks).\n"
+        "1. executive_verdict must explain WHY win_probability (0-100) was awarded, citing specific scraped signals and how the wargame turns "
+        "proved or disproved the rival's ability to retaliate.\n"
+        "2. Ground blind spots, headlines, landing_page_hook and next steps ONLY in weaknesses exposed in the data or the wargame. "
+        "If the evidence is thin, say so and keep win_probability moderate."
+    )
+
+    def prompt(scale: float) -> str:
+        return (f"## RIVAL: {xray.company_name} (not the user's company)\n{_xray_brief(xray)}\n\n"
+                f"## Wargame history\n{_history_brief(history) if scale < 1 else json.dumps([t.model_dump() for t in history[-6:]])}\n\n"
+                "Generate the final Battlecard.")
+
+    return _generate_structured(prompt, Battlecard, system)

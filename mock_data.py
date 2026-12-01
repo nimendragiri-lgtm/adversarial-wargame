@@ -15,24 +15,50 @@ def get_mock_xray(
     """Return a realistic CompetitorXRay object dynamically tailored to company_name and domain."""
     clean_name = company_name.strip() or "Target Competitor"
     clean_domain = domain.strip() or "target.com"
+    is_consumer = any(k in clean_name.lower() for k in ("swiggy", "zomato", "zepto", "blinkit", "instamart"))
 
-    return CompetitorXRay(
-        company_name=clean_name,
-        domain=clean_domain,
-        hiring_by_dept={
-            "Engineering & Cloud Infrastructure": 18,
-            "Product & Enterprise Solutions": 12,
-            "Sales & Strategic Partnerships": 9,
-            "Customer Success & Trust": 5,
-            "Growth & Performance Marketing": 4,
-        },
-        predicted_rd_initiatives=[
-            f"AI-assisted automation workflows for enterprise retention (inferred from {clean_name}'s Solutions & ML roles).",
-            f"Unified multi-tenant dashboard & compliance reporting tier for mid-market accounts.",
-            f"Self-serve onboarding & migration toolkit to shorten customer time-to-value.",
-            f"Expanded third-party API ecosystem to defend against agile point-solution competitors.",
-        ],
-        top_pain_points=[
+    if is_consumer:
+        pain_points = [
+            PainPoint(
+                category="Surge & Hidden Delivery Fees",
+                summary=f"Customers report unexpected packaging charges, rain surge fees, and platform handling fees added at checkout on {clean_name}.",
+                evidence_quote=(
+                    f'"Order total was ₹249, but extra delivery and platform handling fees added another ₹55 at final checkout." — Reddit discussion'
+                ),
+            ),
+            PainPoint(
+                category="Delivery Delays & Cold Deliveries",
+                summary=f"Peak-hour dispatch delays and delivery routing friction impact order quality and turnaround time.",
+                evidence_quote=(
+                    f'"Order arrived 45 minutes late during dinner slot with cold food and zero delivery partner contact." — Trustpilot Review'
+                ),
+            ),
+            PainPoint(
+                category="Customer Support & Refund Bot Loops",
+                summary=f"Automated chatbot support loops make item replacement and order refund resolution frustrating for users.",
+                evidence_quote=(
+                    f'"Missing item was rejected by the automated support bot. It took 3 attempts to speak with a human support agent." — MouthShut Review'
+                ),
+            ),
+        ]
+        seo_pages = [
+            f"https://{clean_domain}/deals-and-offers",
+            f"https://{clean_domain}/delivery-partner-onboarding",
+            f"https://{clean_domain}/restaurant-partner-signup",
+            f"https://{clean_domain}/faq-order-refunds",
+        ]
+        pricing_text = (
+            f"Hyper-local delivery fee and commission model. Monetizes via platform handling fees, surge delivery pricing, "
+            f"restaurant/merchant take-rates (18-28%), and paid consumer subscription memberships."
+        )
+        vulnerabilities = [
+            f"High customer churn vulnerability to competitors offering zero-fee delivery and transparent flat pricing.",
+            f"Rider fleet allocation and last-mile logistics friction causing margin erosion during peak surge slots.",
+            f"Merchant discontent over steep take-rates driving partners toward direct ordering alternatives.",
+            f"Automated chatbot refund friction driving negative consumer review sentiment on social channels.",
+        ]
+    else:
+        pain_points = [
             PainPoint(
                 category="Pricing & Opaque Add-on Fees",
                 summary=f"Customers report unexpected tier upgrades, seat minimums, and steep renewal price hikes from {clean_name}.",
@@ -54,26 +80,47 @@ def get_mock_xray(
                 summary=f"Complex legacy setup and rigid workflows frustrate users seeking fast, modern deployment.",
                 evidence_quote=(
                     f'"Setup took 6 weeks instead of the promised 48 hours. Our team is actively '
-                    f'evaluating faster self-serve alternatives to {clean_name}." — G2 Review'
+                    f'evaluating faster self-serve alternatives to {clean_name}." — Community Review'
                 ),
             ),
-        ],
-        recent_seo_pages=[
-            f"https://{clean_domain}/enterprise-pricing-plans",
+        ]
+        seo_pages = [
+            f"https://{clean_domain}/pricing-plans",
             f"https://{clean_domain}/solutions-overview",
             f"https://{clean_domain}/customer-onboarding-guide",
             f"https://{clean_domain}/product-security-compliance",
-        ],
-        pricing_summary=(
+        ]
+        pricing_text = (
             f"Tiered subscription model with opaque custom enterprise pricing. Core capabilities are "
             f"locked behind annual commitments with additional fees for seats, priority support, and API volume."
-        ),
-        core_vulnerabilities=[
+        )
+        vulnerabilities = [
             f"High customer churn vulnerability to transparent, lower-cost pricing tiers that eliminate mandatory annual lock-ins.",
             f"Under-invested Customer Success hiring (only 5 open roles vs. 18 in Engineering), creating onboarding and refund bottlenecks.",
             f"Slow release velocity on top requested workflows due to complex legacy architecture.",
             f"Heavy dependency on top 20% high-ACV enterprise accounts leaving mid-market cohorts underserved.",
+        ]
+
+    return CompetitorXRay(
+        company_name=clean_name,
+        domain=clean_domain,
+        hiring_by_dept={
+            "Engineering & Cloud Infrastructure": 18,
+            "Product & Enterprise Solutions": 12,
+            "Sales & Strategic Partnerships": 9,
+            "Customer Success & Trust": 5,
+            "Growth & Performance Marketing": 4,
+        },
+        predicted_rd_initiatives=[
+            f"AI-assisted automation workflows for enterprise retention (inferred from {clean_name}'s Solutions & ML roles).",
+            f"Unified multi-tenant dashboard & compliance reporting tier for mid-market accounts.",
+            f"Self-serve onboarding & migration toolkit to shorten customer time-to-value.",
+            f"Expanded third-party API ecosystem to defend against agile point-solution competitors.",
         ],
+        top_pain_points=pain_points,
+        recent_seo_pages=seo_pages,
+        pricing_summary=pricing_text,
+        core_vulnerabilities=vulnerabilities,
     )
 
 
@@ -243,6 +290,12 @@ def get_mock_raw_signals(
         stock_exch = "NSE"
         size = "5,001-10,000 employees"
         total_jobs = 18
+    elif "swiggy" in nl:
+        stock_price = "Quote unavailable (demo)"
+        stock_mov = ""
+        stock_exch = "NSE: SWIGGY"
+        size = "5,000+ employees (verify before demo)"
+        total_jobs = 20
     elif any(k in nl for k in ["zepto", "blinkit", "instamart"]):
         stock_price = "Private Venture ($5.0B)"
         stock_mov = "Series G Valuation"
@@ -269,8 +322,8 @@ def get_mock_raw_signals(
         "firmographics": {
             "company_size": size,
             "followers": "48,500+ followers",
-            "headquarters": "San Francisco, CA / Bengaluru",
-            "industry": "Software & Internet Technology",
+            "headquarters": "Bengaluru, India" if "swiggy" in nl else "San Francisco, CA / Bengaluru",
+            "industry": "Food Delivery & Quick Commerce" if "swiggy" in nl else "Software & Internet Technology",
             "specialties": ["Enterprise Platforms", "Cloud Infrastructure", "Real-Time Automation"],
             "tagline": f"Delivering modern enterprise operations and automated workflows.",
         },
@@ -289,6 +342,13 @@ def get_mock_raw_signals(
             "key_stats": {"Market Cap": "$4.5B", "P/E": "32.4", "Volume": "2.1M"},
         },
         "scrape": (
+            f"### {clean_name} Pricing & Fees (Captured via Dynamic JS Scraper)\n\n"
+            f"- **Base Delivery Fee**: ₹25 - ₹45 (Varies by distance and weather surge)\n"
+            f"- **Platform Handling Fee**: ₹6 - ₹10 per order\n"
+            f"- **VIP / Gold Membership**: ₹149 for 3 months (Free delivery on orders above ₹199)\n"
+            f"- **Restaurant Partner Commission**: 18% - 25% take-rate per fulfilled order\n\n"
+            f"Note: Packaging fees set directly by merchant partners."
+        ) if any(k in nl for k in ("swiggy", "zomato", "zepto", "blinkit", "instamart")) else (
             f"### {clean_name} Pricing & Plans (Captured via Dynamic JS Scraper)\n\n"
             f"- **Starter Tier**: $49/seat/mo (Up to 5 seats, standard support)\n"
             f"- **Pro Growth Tier**: $149/seat/mo (Advanced workflow engine, 99.9% SLA)\n"
@@ -296,6 +356,13 @@ def get_mock_raw_signals(
             f"Note: Add-on platform support and custom API throughput billed separately."
         ),
         "pricing_scrape": (
+            f"### {clean_name} Pricing & Fees (Captured via Dynamic JS Scraper)\n\n"
+            f"- **Base Delivery Fee**: ₹25 - ₹45 (Varies by distance and weather surge)\n"
+            f"- **Platform Handling Fee**: ₹6 - ₹10 per order\n"
+            f"- **VIP / Gold Membership**: ₹149 for 3 months (Free delivery on orders above ₹199)\n"
+            f"- **Restaurant Partner Commission**: 18% - 25% take-rate per fulfilled order\n\n"
+            f"Note: Packaging fees set directly by merchant partners."
+        ) if any(k in nl for k in ("swiggy", "zomato", "zepto", "blinkit", "instamart")) else (
             f"### {clean_name} Pricing & Plans (Captured via Dynamic JS Scraper)\n\n"
             f"- **Starter Tier**: $49/seat/mo (Up to 5 seats, standard support)\n"
             f"- **Pro Growth Tier**: $149/seat/mo (Advanced workflow engine, 99.9% SLA)\n"
@@ -312,22 +379,43 @@ def get_mock_raw_signals(
         ],
         "complaints": [
             {
-                "title": f"Reddit: Surprise renewal fee spike with {clean_name}",
+                "title": f"[Demo sample] Reddit: Surge delivery fees and platform surcharges with {clean_name}",
+                "snippet": f"Extra handling fee and rain surge added ₹60 to the bill unexpectedly. Looking for alternatives to {clean_name}.",
+                "link": "https://reddit.com/r/india/comments/example_delivery_fees",
+            },
+            {
+                "title": f"[Demo sample] Trustpilot: Order delayed over 50 minutes and cold delivery",
+                "snippet": f"Delivery partner was assigned late and customer support kept looping automated bots with no refunds.",
+                "link": "https://trustpilot.com/review/example_delivery",
+            },
+            {
+                "title": f"[Demo sample] MouthShut: Restaurant commission disputes and missing item refund denial",
+                "snippet": f"Missing items from order were declined for refund by the automated bot. Support tickets go in circles.",
+                "link": "https://mouthshut.com/review/example_food",
+            },
+        ] if any(k in nl for k in ("swiggy", "zomato", "zepto", "blinkit", "instamart")) else [
+            {
+                "title": f"[Demo sample] Reddit: Surprise renewal fee spike with {clean_name}",
                 "snippet": f"Our renewal jumped 35% without any new capability. Looking for modern alternatives to {clean_name}.",
                 "link": "https://reddit.com/r/software/comments/example1",
             },
             {
-                "title": f"G2 Review: Terrible escalation response times",
+                "title": f"[Demo sample] Trustpilot: Terrible escalation response times",
                 "snippet": f"Support tickets take 3-4 days to reach a live senior technician. High price tag doesn't match the service.",
-                "link": "https://g2.com/products/example/reviews",
+                "link": "https://trustpilot.com/review/example2",
             },
             {
-                "title": f"Trustpilot: Rigid contracts and opaque minimums",
+                "title": f"[Demo sample] MouthShut: Rigid contracts and opaque minimums",
                 "snippet": f"Forced annual contract locks when our business needed monthly flexibility.",
-                "link": "https://trustpilot.com/review/example",
+                "link": "https://mouthshut.com/review/example3",
             },
         ],
         "seo": [
+            f"https://{clean_domain}/deals-and-offers",
+            f"https://{clean_domain}/delivery-partner-onboarding",
+            f"https://{clean_domain}/restaurant-partner-signup",
+            f"https://{clean_domain}/faq-order-refunds",
+        ] if any(k in nl for k in ("swiggy", "zomato", "zepto", "blinkit", "instamart")) else [
             f"https://{clean_domain}/enterprise-pricing-plans",
             f"https://{clean_domain}/solutions-overview",
             f"https://{clean_domain}/customer-onboarding-guide",

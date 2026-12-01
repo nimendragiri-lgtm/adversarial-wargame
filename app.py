@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import html as _html
 import os
+import re
+from urllib.parse import urlparse
+
 import plotly.graph_objects as go
 import streamlit as st
 
@@ -22,6 +26,28 @@ from scraper_engine import (
     fetch_all_competitor_signals,
     fetch_live_market_news,
 )
+
+_e = _html.escape
+
+
+def _quote_text(q: str) -> str:
+    return (q or "").strip().strip('"\u201c\u201d').strip()
+
+
+def _src_html(pp) -> str:
+    url = getattr(pp, "source_url", "") or ""
+    if not url.startswith("http"):
+        return ""
+    host = urlparse(url).netloc.removeprefix("www.")
+    return f' &mdash; <a href="{_e(url)}" target="_blank" rel="noopener">{_e(host)}</a>'
+
+
+def _news_query(company: str, move: str) -> str:
+    """Short, search-friendly query: company + up to 3 meaningful words from the move."""
+    stop = {"launch", "offer", "with", "that", "this", "their", "from", "your", "free", "ship", "targeting", "customers", "users", "tier"}
+    words = [w for w in re.findall(r"[A-Za-z]{5,}", move) if w.lower() not in stop][:3]
+    return f"{company} {' '.join(words)}".strip()
+
 
 # ---------------------------------------------------------------------------
 # Page Configuration & War-Room Styling
@@ -428,8 +454,11 @@ WAR_ROOM_CSS = """
         background-color: #FFF1F2 !important;
         border: 1px solid #FECDD3 !important;
     }
+    div[data-testid="stCodeBlock"] pre,
     div[data-testid="stCodeBlock"] code {
         color: #1E293B !important;
+        white-space: pre-wrap !important;
+        word-break: break-word !important;
     }
 </style>
 """
@@ -445,10 +474,12 @@ def _init_state() -> None:
         "raw_signals": {},
         "wargame_history": [],
         "battlecard": None,
-        "company_name": "Zepto",
-        "target_domain": "zeptonow.com",
-        "active_company": "Zepto",
-        "active_domain": "zeptonow.com",
+        "company_name": "",
+        "target_domain": "",
+        "active_company": "",
+        "active_domain": "",
+        "demo_mode": False,
+        "pipeline_error": "",
     }
     for key, val in defaults.items():
         if key not in st.session_state:
@@ -461,75 +492,51 @@ _init_state()
 # ---------------------------------------------------------------------------
 # Backend Dispatch Helpers (Demo Cache vs. Live Pipeline)
 # ---------------------------------------------------------------------------
-def run_competitor_analysis(company_name: str, domain: str, use_demo: bool) -> CompetitorXRay | None:
-    """Fetch signals and build CompetitorXRay via demo cache or live modules."""
+def run_competitor_analysis(company_name: str, domain: str, use_demo: bool,
+                            force_refresh: bool = False, ticker: str = "") -> CompetitorXRay | None:
+    """Live pipeline. Mock data is used ONLY when demo mode is explicitly switched on."""
+    st.session_state["pipeline_error"] = ""
+    st.session_state["demo_mode"] = bool(use_demo)
     if use_demo:
-        try:
-            st.session_state["raw_signals"] = get_mock_raw_signals(company_name=company_name, domain=domain)
-        except Exception:
-            pass
+        st.session_state["raw_signals"] = get_mock_raw_signals(company_name=company_name, domain=domain)
         return get_mock_xray(company_name=company_name, domain=domain)
-
     try:
-        raw_signals = fetch_all_competitor_signals(domain=domain, company_name=company_name)
-        try:
-            st.session_state["raw_signals"] = raw_signals
-        except Exception:
-            pass
-        return build_competitor_xray(raw_signals)
+        raw = fetch_all_competitor_signals(domain=domain, company_name=company_name,
+                                           force_refresh=force_refresh, ticker_override=ticker)
+        st.session_state["raw_signals"] = raw
+        return build_competitor_xray(raw)
     except Exception as exc:
-        st.warning(
-            f"API error in live pipeline ({exc}). Falling back to demo data."
-        )
-        try:
-            st.session_state["raw_signals"] = get_mock_raw_signals(company_name=company_name, domain=domain)
-        except Exception:
-            pass
-        return get_mock_xray(company_name=company_name, domain=domain)
+        st.session_state["pipeline_error"] = f"Live pipeline failed: {exc}"
+        st.error(st.session_state["pipeline_error"])
+        return None
 
 
-def execute_wargame_move(
-    xray: CompetitorXRay,
-    history: list[WargameTurn],
-    user_move: str,
-    use_demo: bool,
-) -> WargameTurn | None:
-    """Execute one wargame turn via demo cache or live AI Twin."""
+def execute_wargame_move(xray: CompetitorXRay, history: list[WargameTurn], user_move: str,
+                         use_demo: bool) -> WargameTurn | None:
     turn_num = len(history) + 1
     if use_demo:
         return get_mock_wargame_turn(turn_number=turn_num, user_move=user_move)
-
     try:
-        live_news = fetch_live_market_news(f"{xray.company_name} {user_move}")
-        return run_ai_twin_turn(
-            xray=xray,
-            history=history,
-            user_move=user_move,
-            live_news=live_news,
-        )
+        news = fetch_live_market_news(_news_query(xray.company_name, user_move))
+        if len(news) < 3:  # query too narrow -> widen to company-level headlines
+            seen = {n["title"] for n in news}
+            news += [n for n in fetch_live_market_news(xray.company_name) if n["title"] not in seen]
+        if not news:  # fall back to headlines already scraped for this company
+            news = (st.session_state.get("raw_signals", {}) or {}).get("news", []) or []
+        return run_ai_twin_turn(xray=xray, history=history, user_move=user_move, live_news=news)
     except Exception as exc:
-        st.warning(
-            f"API error in AI Twin turn ({exc}). Falling back to demo data."
-        )
-        return get_mock_wargame_turn(turn_number=turn_num, user_move=user_move)
+        st.error(f"AI Twin turn failed: {exc}")
+        return None
 
 
-def build_battlecard(
-    xray: CompetitorXRay,
-    history: list[WargameTurn],
-    use_demo: bool,
-) -> Battlecard | None:
-    """Generate final Battlecard via demo cache or live agent."""
+def build_battlecard(xray: CompetitorXRay, history: list[WargameTurn], use_demo: bool) -> Battlecard | None:
     if use_demo:
         return get_mock_battlecard(xray=xray, history=history)
-
     try:
         return generate_final_battlecard(xray=xray, history=history)
     except Exception as exc:
-        st.warning(
-            f"API error generating Battlecard ({exc}). Falling back to demo data."
-        )
-        return get_mock_battlecard(xray=xray, history=history)
+        st.error(f"Battlecard generation failed: {exc}")
+        return None
 
 
 def battlecard_to_markdown(xray: CompetitorXRay, card: Battlecard) -> str:
@@ -555,8 +562,8 @@ def battlecard_to_markdown(xray: CompetitorXRay, card: Battlecard) -> str:
 with st.sidebar:
     st.markdown("### ⚔️ Target Controls")
     st.caption("⚡ Model: **Groq (Llama 3.3 70B)**")
-    company_input = st.text_input("Company Name", value=st.session_state["company_name"])
-    domain_input = st.text_input("Target Domain", value=st.session_state["target_domain"])
+    company_input = st.text_input("Company Name", value=st.session_state["company_name"], placeholder="e.g. Swiggy")
+    domain_input = st.text_input("Target Domain", value=st.session_state["target_domain"], placeholder="e.g. swiggy.com")
 
     analyze_clicked = st.button(
         "🔍 Analyze Competitor",
@@ -564,12 +571,26 @@ with st.sidebar:
         use_container_width=True,
     )
 
-    has_live_keys = bool(os.getenv("SCRAPINGDOG_API_KEY"))
+    has_live_keys = bool(os.getenv("SCRAPINGDOG_API_KEY")) and bool(os.getenv("GROQ_API_KEY"))
     use_demo_cache = st.toggle(
-        "Use Demo Cache (Zero Credits)",
+        "Demo mode (static sample data)",
         value=not has_live_keys,
-        help="Uses realistic local Pydantic mock data without spending Scrapingdog or Groq credits.",
+        help="Uses bundled sample data. Nothing is fetched live. Turn OFF for real, current intelligence.",
     )
+    force_refresh = st.toggle(
+        "Force fresh data (bypass cache)",
+        value=False,
+        help="Ignore cached API responses for this run. Costs Scrapingdog credits.",
+    )
+    ticker_override = st.text_input(
+        "Ticker override (optional)",
+        placeholder="e.g. SWIGGY.NS, GOOGL",
+        help="Only needed if the listing is not auto-detected (Yahoo Finance symbol).",
+    )
+    if use_demo_cache:
+        st.warning("DEMO MODE: static sample data, not live intelligence.")
+    elif not has_live_keys:
+        st.error("SCRAPINGDOG_API_KEY and/or GROQ_API_KEY missing from .env")
 
     st.divider()
     active_target_co = st.session_state.get("active_company") or (st.session_state["xray"].company_name if st.session_state.get("xray") else company_input)
@@ -581,26 +602,25 @@ with st.sidebar:
 
 
 if analyze_clicked:
-    clean_company = company_input.strip() or "Target Competitor"
-    clean_domain = domain_input.strip() or "target.com"
-    st.session_state["company_name"] = clean_company
-    st.session_state["target_domain"] = clean_domain
-    st.session_state["active_company"] = clean_company
-    st.session_state["active_domain"] = clean_domain
-
-    if not use_demo_cache:
-        # Immediately overwrite active target and clear previous states before running pipeline
+    clean_company = company_input.strip()
+    clean_domain = domain_input.strip()
+    if not clean_company or not clean_domain:
+        st.sidebar.error("Enter both a company name and a domain.")
+    else:
+        st.session_state["company_name"] = clean_company
+        st.session_state["target_domain"] = clean_domain
+        st.session_state["active_company"] = clean_company
+        st.session_state["active_domain"] = clean_domain
         st.session_state["xray"] = None
         st.session_state["raw_signals"] = {}
         st.session_state["wargame_history"] = []
         st.session_state["battlecard"] = None
 
-    with st.spinner(f"Running Competitor X-Ray for {clean_company}..."):
-        result = run_competitor_analysis(clean_company, clean_domain, use_demo_cache)
+        with st.spinner(f"Running live Competitor X-Ray for {clean_company}..."):
+            result = run_competitor_analysis(clean_company, clean_domain, use_demo_cache,
+                                             force_refresh=force_refresh, ticker=ticker_override.strip())
         if result is not None:
             st.session_state["xray"] = result
-            st.session_state["wargame_history"] = []
-            st.session_state["battlecard"] = None
             st.rerun()
 
 
@@ -695,15 +715,29 @@ gjobs_count = jobs_breakdown.get("google_jobs_count", 0)
 ats_count = jobs_breakdown.get("ats_count", 0)
 
 firmographics = raw_signals.get("firmographics", {}) if isinstance(raw_signals, dict) else {}
-company_size = firmographics.get("company_size", "Growth Venture")
-industry = firmographics.get("industry", "Technology")
-headquarters = firmographics.get("headquarters", "Global HQ")
+company_size = firmographics.get("company_size") or "Unverified"
+industry = firmographics.get("industry") or "Unverified"
+headquarters = firmographics.get("headquarters") or "Unverified"
 
 stocks_data = raw_signals.get("stocks", {}) if isinstance(raw_signals, dict) else {}
-stock_status = stocks_data.get("status", "Private Company")
-stock_price = stocks_data.get("price", "Private Valuation")
-stock_exchange = stocks_data.get("exchange", "Unlisted")
+stock_status = stocks_data.get("status") or "Status Unverified"
+stock_price = stocks_data.get("price") or "Quote unavailable"
+stock_exchange = stocks_data.get("exchange") or "Unverified"
 stock_movement = stocks_data.get("price_movement", "")
+if str(stock_status).startswith("Publicly Traded") and stock_price not in ("", "Quote unavailable"):
+    stock_html = _e(str(stock_price)) + (
+        f' <span style="font-size:0.85rem; font-weight:600;">({_e(str(stock_movement))})</span>' if stock_movement else ""
+    )
+else:
+    stock_html = _e(str(stocks_data.get("status") or "Not publicly listed"))
+_sub = [f"Exchange: {stock_exchange}"] if stock_exchange and stock_exchange != "Unverified" else []
+if stocks_data.get("symbol"):
+    _sub.append(str(stocks_data["symbol"]))
+if str(stocks_data.get("resolved_via", "")).startswith(("parent", "user")):
+    _sub.append(f"listed as {stocks_data.get('listed_as', '?')} via {stocks_data['resolved_via']}")
+if stocks_data.get("as_of"):
+    _sub.append(f"as of {str(stocks_data['as_of']).replace('T', ' ')} UTC")
+stock_sub = _e(" • ".join(_sub)) or "No listed ticker found"
 
 scrape_char_count = len(raw_signals.get("scrape", "")) if isinstance(raw_signals.get("scrape"), str) else 0
 shopping_skus = raw_signals.get("google_shopping", []) if isinstance(raw_signals, dict) else []
@@ -740,7 +774,7 @@ with pipe1:
 
 with pipe2:
     status_text = (
-        f"✓ {industry[:14]} • {company_size[:14]}"
+        f"✓ {str(industry)[:14]} • {str(company_size)[:14]}"
         if is_xray_ready
         else "Ready to extract"
     )
@@ -761,9 +795,9 @@ with pipe2:
 with pipe3:
     if is_xray_ready:
         if stock_status == "Publicly Traded":
-            status_text = f"✓ {stock_price} ({stock_movement}) • {stock_exchange}"
+            status_text = f"✓ {stock_price}" + (f" ({stock_movement})" if stock_movement else "") + f" • {stock_exchange}"
         else:
-            status_text = f"✓ Private / VC Backed"
+            status_text = f"✓ {stocks_data.get('status') or 'Not publicly listed'}"
     else:
         status_text = "Ready to scan"
     st.markdown(
@@ -812,7 +846,7 @@ with pipe5:
             <div>
                 <span class="pipe-endpoint">GET /google_news + /google</span>
                 <div class="pipe-title">5. News & Unfiltered Reviews</div>
-                <div class="pipe-desc">Breaking industry headlines & unfiltered user complaints from Reddit & G2.</div>
+                <div class="pipe-desc">Breaking industry headlines & unfiltered user complaints from Reddit, Trustpilot & MouthShut.</div>
             </div>
             <div class="pipe-status">{status_text}</div>
         </div>
@@ -842,45 +876,41 @@ xray: CompetitorXRay | None = st.session_state["xray"]
 with tab1:
     if xray is None:
         st.info(
-            "No competitor X-Ray loaded yet. Click **Analyze Competitor** in the sidebar "
-            f"or load the {st.session_state.get('company_name', 'Zepto')} demo intelligence below."
+            "No competitor X-Ray loaded yet. Enter a company and domain, then click **Analyze Competitor** in the sidebar "
+            "(or load sample data below)."
         )
-        if st.button("⚡ Load Demo X-Ray", type="primary"):
-            st.session_state["raw_signals"] = get_mock_raw_signals(company_input, domain_input)
-            st.session_state["xray"] = get_mock_xray(company_input, domain_input)
+        if st.button("⚡ Load Sample X-Ray (demo data)", type="primary"):
+            st.session_state["demo_mode"] = True
+            st.session_state["raw_signals"] = get_mock_raw_signals(company_input or "Sample Co", domain_input or "sample.com")
+            st.session_state["xray"] = get_mock_xray(company_input or "Sample Co", domain_input or "sample.com")
             st.rerun()
     else:
+        if st.session_state.get("demo_mode"):
+            st.warning("DEMO DATA: this X-Ray is bundled sample data, not live intelligence.")
+        if xray.generation_mode == "degraded":
+            st.warning(
+                "The analysis model failed, so this X-Ray shows only raw scraped facts (no AI-inferred bets or vulnerabilities). "
+                f"Reason: {xray.generation_note}"
+            )
+        elif xray.generation_note:
+            st.caption(f"ℹ️ {xray.generation_note}")
+        _rs = st.session_state.get("raw_signals", {}) or {}
+        if isinstance(_rs, dict) and _rs.get("fetched_at"):
+            st.caption(f"🕒 Live data fetched {_rs['fetched_at'].replace('T', ' ')} UTC"
+                       + (" (cache bypassed)" if _rs.get("forced_refresh") else " (cached pillars refresh on their own TTL)"))
+            _diag = _rs.get("diagnostics", {}) or {}
+            _errs = [f"**{k}**: {e}" for k, v in _diag.items() if isinstance(v, dict) for e in v.get("errors", [])]
+            if _errs:
+                with st.expander(f"⚠️ {len(_errs)} data-source problem(s) in this run", expanded=False):
+                    for line in _errs:
+                        st.markdown(f"- {line}")
         # Key Metric Cards
         raw_signals = st.session_state.get("raw_signals", {}) or {}
         raw_jobs = raw_signals.get("jobs", []) if isinstance(raw_signals, dict) else []
         raw_job_count = len(raw_jobs)
         model_roles = sum(xray.hiring_by_dept.values())
-        if raw_job_count > 0:
-            total_roles = raw_job_count
-            dept_map: dict[str, int] = {}
-            for j in raw_jobs:
-                title = j.get("job_position") or j.get("title") if isinstance(j, dict) else str(j)
-                t_low = str(title).lower()
-                if any(w in t_low for w in ["whs", "safety", "workplace", "ehs"]):
-                    d = "Workplace Health & Safety"
-                elif any(w in t_low for w in ["legal", "counsel", "compliance", "regulatory", "healthcare"]):
-                    d = "Legal & Compliance"
-                elif any(w in t_low for w in ["manager", "amzl", "ops", "operations", "logistics", "supply", "fulfillment"]):
-                    d = "Operations & Logistics"
-                elif any(w in t_low for w in ["engineer", "developer", "data", "software", "backend", "frontend", "sre", "cloud", "ml", "ai"]):
-                    d = "Engineering & Software"
-                elif any(w in t_low for w in ["product", "design", "ux"]):
-                    d = "Product & Design"
-                elif any(w in t_low for w in ["sales", "marketing", "growth"]):
-                    d = "Growth & Marketing"
-                else:
-                    d = "Operations & Management"
-                dept_map[d] = dept_map.get(d, 0) + 1
-            hiring_data = dept_map
-            xray.hiring_by_dept = dept_map
-        else:
-            total_roles = model_roles
-            hiring_data = dict(xray.hiring_by_dept)
+        total_roles = raw_job_count if raw_job_count > 0 else model_roles
+        hiring_data = dict(xray.hiring_by_dept)
 
         if hiring_data and any(hiring_data.values()):
             top_dept = max(hiring_data.items(), key=lambda x: x[1])[0]
@@ -902,8 +932,8 @@ with tab1:
                 </div>
                 <div>
                     <div style="font-size:0.72rem; text-transform:uppercase; letter-spacing:0.08em; color:#475569; font-weight:700;">📈 Market Health & Valuation</div>
-                    <div style="font-size:1.02rem; font-weight:700; color:#E11D48;">{stock_price} <span style="font-size:0.85rem; font-weight:600;">({stock_movement})</span></div>
-                    <div style="font-size:0.83rem; color:#64748B;">Exchange: {stock_exchange}</div>
+                    <div style="font-size:1.02rem; font-weight:700; color:#E11D48;">{stock_html}</div>
+                    <div style="font-size:0.83rem; color:#64748B;">{stock_sub}</div>
                 </div>
                 <div>
                     <div style="font-size:0.72rem; text-transform:uppercase; letter-spacing:0.08em; color:#475569; font-weight:700;">🌐 Multi-Portal Job Sourcing</div>
@@ -1033,7 +1063,7 @@ with tab1:
                         f"""
                         <div class="tactical-card">
                             <strong style="color:#E11D48;">R&D Bet #{idx}</strong><br>
-                            <span style="color:#1E293B; font-size:0.92rem;">{initiative}</span>
+                            <span style="color:#1E293B; font-size:0.92rem;">{_e(initiative)}</span>
                         </div>
                         """,
                         unsafe_allow_html=True,
@@ -1077,15 +1107,15 @@ with tab1:
                     st.markdown(
                         f"""
                         <div class="pain-card">
-                            <div class="pain-cat">{pp.category}</div>
-                            <div class="pain-summary">{pp.summary}</div>
-                            <div class="pain-quote">{pp.evidence_quote}</div>
+                            <div class="pain-cat">{_e(pp.category)}</div>
+                            <div class="pain-summary">{_e(pp.summary)}</div>
+                            <div class="pain-quote">&ldquo;{_e(_quote_text(pp.evidence_quote))}&rdquo;{_src_html(pp)}</div>
                         </div>
                         """,
                         unsafe_allow_html=True,
                     )
 
-                with st.expander("🔍 Unfiltered Forum Citations (Reddit / G2 / Trustpilot)", expanded=False):
+                with st.expander("🔍 Unfiltered Forum Citations (Reddit / Trustpilot / MouthShut)", expanded=False):
                     unfiltered = raw_signals.get("complaints", [])
                     if unfiltered and isinstance(unfiltered, list):
                         for rev in unfiltered[:5]:
@@ -1111,7 +1141,7 @@ with tab1:
                         f"""
                         <div class="vuln-alert">
                             <div class="vuln-tag">⚠️ Vulnerability #{idx}</div>
-                            {vuln}
+                            {_e(vuln)}
                         </div>
                         """,
                         unsafe_allow_html=True,
@@ -1134,19 +1164,17 @@ with tab2:
         # 5. Company-Matched Presets (Zero hardcoded delivery/kirana)
         target_name = xray.company_name
         st.markdown(f"**Quick-Click Preset Moves for {target_name}:**")
+        _pain = xray.top_pain_points[0] if xray.top_pain_points else None
+        _vuln = xray.core_vulnerabilities[0] if xray.core_vulnerabilities else None
+        _pain_ref = (f"the {_pain.category.lower()} complaint (\"{_pain.summary[:70]}\")" if _pain
+                     else f"the gaps customers report about {target_name}")
         preset_moves = [
-            (
-                "💥 Undercut Pricing & Pain Point",
-                f"Launch a 20% lower-cost tier targeting {target_name}'s top customer pain point.",
-            ),
-            (
-                "🛠️ Ship Missing Workflow",
-                f"Ship the #1 missing workflow requested in {target_name}'s negative reviews.",
-            ),
-            (
-                "🚀 White-Glove Migration",
-                f"Offer free white-glove migration and SLA guarantees for dissatisfied {target_name} users.",
-            ),
+            ("💥 Undercut on Pain Point", f"Launch a lower-priced offer that directly fixes {_pain_ref} at {target_name}."),
+            ("🎯 Exploit Weakness",
+             f"Run a targeted campaign built on this weakness: {_vuln}" if _vuln
+             else f"Run a targeted campaign aimed at {target_name}'s most dissatisfied customers."),
+            ("🚀 Frictionless Switch",
+             f"Offer free, guided switching with a satisfaction guarantee for dissatisfied {target_name} customers."),
         ]
         p_cols = st.columns(3)
         for col, (label, move_text) in zip(p_cols, preset_moves):
@@ -1222,7 +1250,7 @@ with tab2:
                             <span class="threat-badge {badge_cls}">{badge_lbl}</span>
                         </div>
                         <div style="color:#1E293B; margin-bottom:0.5rem;">
-                            <strong>Your Move:</strong> {turn.user_move}
+                            <strong>Your Move:</strong> {_e(turn.user_move)}
                         </div>
                     </div>
                     """,
@@ -1248,7 +1276,7 @@ with tab2:
                         </strong><br>
                         <span style="font-size:0.88rem; color:#1E293B;">
                             This threat score reflects {xray.company_name}'s ability to mount a retaliatory defense. 
-                            The AI Twin evaluated your move against their known vulnerability (<em>{primary_constraint}</em>) 
+                            The AI Twin evaluated your move against their known vulnerability (<em>{_e(primary_constraint)}</em>) 
                             and correlated it with {news_context}. 
                             {f"High threat indicates your move directly challenges their core revenue engine." if turn.threat_level >= 7 else "Moderate-to-low threat indicates their current organizational inertia prevents an immediate lethal counter."}
                         </span>
@@ -1272,7 +1300,7 @@ with tab2:
                     f"""
                     <div class="counter-move-box">
                         <strong style="color:#7E22CE;">⚡ 48-Hour Counter-Move:</strong><br>
-                        {turn.twin_counter_move}
+                        {_e(turn.twin_counter_move)}
                     </div>
                     """,
                     unsafe_allow_html=True,
@@ -1362,7 +1390,7 @@ with tab3:
                         <div style="font-size:0.84rem; color:#1E293B; margin-top:0.4rem; line-height:1.45;">
                             <strong>Advantage Drivers (+):</strong>
                             <ul style="margin:0.2rem 0 0.4rem 1.1rem; padding:0;">
-                                <li>Directly exploits verified vulnerability: <em>{top_vuln[:65]}...</em></li>
+                                <li>Directly exploits verified vulnerability: <em>{top_vuln}</em></li>
                                 <li>Targets {pains_count} verified customer complaint categories from live OSINT.</li>
                             </ul>
                             <strong>Rival Defenses (-):</strong>

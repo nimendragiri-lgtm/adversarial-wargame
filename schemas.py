@@ -3,7 +3,8 @@ from pydantic import BaseModel, Field
 class PainPoint(BaseModel):
     category: str = Field(description="e.g., Pricing, Delivery Speed, Customer Support")
     summary: str
-    evidence_quote: str
+    evidence_quote: str = Field(description="Verbatim text copied from a Pillar 5 review/news snippet")
+    source_url: str = Field(default="", description="Link of the review the quote came from, if known")
 
 class CompetitorXRay(BaseModel):
     company_name: str
@@ -14,6 +15,9 @@ class CompetitorXRay(BaseModel):
     recent_seo_pages: list[str]
     pricing_summary: str
     core_vulnerabilities: list[str] = Field(description="Strict weaknesses the AI Twin cannot ignore")
+    # Set by our code, never by the LLM (stripped from the schema sent to the model)
+    generation_mode: str = "llm"      # "llm" | "degraded"
+    generation_note: str = ""
 
 class WargameTurn(BaseModel):
     turn_number: int
